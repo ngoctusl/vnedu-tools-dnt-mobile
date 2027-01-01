@@ -421,7 +421,7 @@ if (window.__v2CoreVer !== 8) {
     }
 
     Future<Map<String, dynamic>> runWithRetry() async {
-      final maxAttempts = canRetry ? 2 : 1;
+      final maxAttempts = canRetry ? 3 : 1;
       for (int attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           final url = (await controller
@@ -459,7 +459,7 @@ if (window.__v2CoreVer !== 8) {
               .timeout(timeout);
           if (res == null) {
             if (attempt < maxAttempts) {
-              await Future<void>.delayed(const Duration(milliseconds: 350));
+              await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
               continue;
             }
             return {'ok': false, 'error': 'Không nhận được phản hồi từ trang vnEdu.'};
@@ -479,13 +479,13 @@ if (window.__v2CoreVer !== 8) {
           if (mapped['ok'] == false &&
               mapped['transient'] == true &&
               attempt < maxAttempts) {
-            await Future<void>.delayed(const Duration(milliseconds: 350));
+            await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
             continue;
           }
           return mapped;
         } on TimeoutException {
           if (attempt < maxAttempts) {
-            await Future<void>.delayed(const Duration(milliseconds: 350));
+            await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
             continue;
           }
           return {
@@ -495,7 +495,7 @@ if (window.__v2CoreVer !== 8) {
           };
         } catch (e) {
           if (attempt < maxAttempts) {
-            await Future<void>.delayed(const Duration(milliseconds: 350));
+            await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
             continue;
           }
           return {'ok': false, 'error': e.toString()};

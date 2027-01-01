@@ -3782,35 +3782,79 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
 
     final reqEpoch = _accountSessionEpoch;
+    final upperAction = action.toUpperCase();
+    final isWriteOrSignAction = upperAction.contains('UPLOAD') ||
+        upperAction.contains('SIGN') ||
+        upperAction.contains('DELETE') ||
+        upperAction.contains('REMOVE') ||
+        upperAction.contains('SAVE') ||
+        upperAction.contains('CREATE') ||
+        upperAction.contains('UPDATE') ||
+        upperAction.contains('SUBMIT') ||
+        upperAction.contains('SEND') ||
+        upperAction.contains('KYSO');
+
     Future<Map<String, dynamic>> invokeOnce() async {
-      final resp = await _bridge.handleRuntimeMessage(
-        source: 'panel',
-        message: {'action': action, 'payload': payload},
-        onToast: _showToast,
-      );
-      if (reqEpoch != _accountSessionEpoch) {
+      try {
+        final resp = await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {'action': action, 'payload': payload},
+              onToast: _showToast,
+            )
+            .timeout(const Duration(seconds: 20));
+        if (reqEpoch != _accountSessionEpoch) {
+          return {
+            'ok': false,
+            'staleSession': true,
+            'error': 'Phiên tài khoản đã thay đổi, hủy kết quả cũ.',
+          };
+        }
+        if (resp is Map && resp['result'] is Map) {
+          return Map<String, dynamic>.from(resp['result'] as Map);
+        }
+        if (resp is Map) {
+          return Map<String, dynamic>.from(resp);
+        }
+        return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+      } on TimeoutException {
         return {
           'ok': false,
-          'staleSession': true,
-          'error': 'Phiên tài khoản đã thay đổi, hủy kết quả cũ.',
+          'timeout': true,
+          'transient': true,
+          'error': 'Tác vụ vnEdu quá thời gian chờ (20s). Vui lòng thử lại.',
         };
       }
-      if (resp is Map && resp['result'] is Map) {
-        return Map<String, dynamic>.from(resp['result'] as Map);
-      }
-      if (resp is Map) {
-        return Map<String, dynamic>.from(resp);
-      }
-      return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
     }
 
     Future<Map<String, dynamic>> invokeWithAuthRetry() async {
-      var res = await invokeOnce();
-      if (_isAuthOrResourceError(res)) {
-        final relogged = await _ensureVnEduLoggedInSilently(forceReload: true);
-        if (relogged && mounted) {
-          res = await invokeOnce();
+      // Tuyệt đối không auto-retry các lệnh ghi / ký số / upload điểm để tránh trùng dữ liệu
+      final maxAttempts = isWriteOrSignAction ? 1 : 3;
+      Map<String, dynamic> res = {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        res = await invokeOnce();
+        if (reqEpoch != _accountSessionEpoch) return res;
+        if (res['ok'] == true || res['success'] == true) return res;
+
+        if (_isAuthOrResourceError(res) && attempt == 1) {
+          final relogged = await _ensureVnEduLoggedInSilently(forceReload: true);
+          if (relogged && mounted && reqEpoch == _accountSessionEpoch) {
+            if (isWriteOrSignAction) {
+              // Chỉ thử lại sau khi đăng nhập lại nếu chưa gửi được do hết phiên 401
+              return await invokeOnce();
+            }
+            continue;
+          }
+          return res;
         }
+
+        final isTransient = res['timeout'] == true || res['transient'] == true;
+        if (!isWriteOrSignAction && isTransient && attempt < maxAttempts) {
+          final delayMs = attempt == 1 ? 400 : 900;
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+          continue;
+        }
+        break;
       }
       return res;
     }

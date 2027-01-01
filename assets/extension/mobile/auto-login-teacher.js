@@ -237,11 +237,23 @@
         } catch (_) {}
       };
 
-      setTimeout(checkVnEdu401Dialog, 600);
-      setInterval(checkVnEdu401Dialog, 2500);
+      let _dnt401Debounce = null;
+      const scheduleCheckVnEdu401 = () => {
+        if (document.hidden) return;
+        if (_dnt401Debounce) clearTimeout(_dnt401Debounce);
+        _dnt401Debounce = setTimeout(() => {
+          _dnt401Debounce = null;
+          if (!document.hidden) checkVnEdu401Dialog();
+        }, 350);
+      };
+      setTimeout(scheduleCheckVnEdu401, 600);
       try {
-        const obs = new MutationObserver(() => checkVnEdu401Dialog());
+        const obs = new MutationObserver(scheduleCheckVnEdu401);
         if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+        window.addEventListener('beforeunload', () => {
+          try { obs.disconnect(); } catch (_) {}
+          if (_dnt401Debounce) clearTimeout(_dnt401Debounce);
+        }, { once: true });
       } catch (_) {}
     }
   };

@@ -558,7 +558,7 @@ class HoSoGiaoDucService {
         } catch (_) {}
       }
 
-      final maxAttempts = canRetry ? 2 : 1;
+      final maxAttempts = canRetry ? 3 : 1;
       for (int attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           final res = await controller
@@ -580,7 +580,7 @@ return (async () => {
               .timeout(timeout);
           if (res == null) {
             if (attempt < maxAttempts) {
-              await Future<void>.delayed(const Duration(milliseconds: 350));
+              await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
               continue;
             }
             return {'ok': false, 'error': 'Không nhận được phản hồi từ phiên vnEdu.'};
@@ -594,7 +594,7 @@ return (async () => {
             if (mapped['ok'] == false &&
                 mapped['transient'] == true &&
                 attempt < maxAttempts) {
-              await Future<void>.delayed(const Duration(milliseconds: 350));
+              await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
               continue;
             }
             return mapped;
@@ -602,7 +602,7 @@ return (async () => {
           return {'ok': false, 'error': 'Phản hồi dữ liệu không hợp lệ.'};
         } on TimeoutException {
           if (attempt < maxAttempts) {
-            await Future<void>.delayed(const Duration(milliseconds: 350));
+            await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
             continue;
           }
           return {
@@ -612,7 +612,7 @@ return (async () => {
           };
         } catch (e) {
           if (attempt < maxAttempts) {
-            await Future<void>.delayed(const Duration(milliseconds: 350));
+            await Future<void>.delayed(Duration(milliseconds: attempt == 1 ? 350 : 800));
             continue;
           }
           return {'ok': false, 'error': 'Lỗi kết nối vnEdu: $e'};

@@ -1425,6 +1425,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     const SizedBox(height: 6),
                     Expanded(
                       child: ListView.builder(
+                        cacheExtent: 420,
                         itemCount: idxs.length,
                         itemBuilder: (_, j) {
                           final rIdx = idxs[j];
@@ -4477,6 +4478,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 190),
                     child: ListView.builder(
+                        cacheExtent: 420,
                       shrinkWrap: true,
                       itemCount: res.questions.length,
                       itemBuilder: (_, qi) {
@@ -9031,6 +9033,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           mutedText: mutedText,
                         )
                       : ListView.builder(
+                        cacheExtent: 420,
                       padding: const EdgeInsets.fromLTRB(10, 4, 10, 20),
                       itemCount: filtered.length,
                       itemBuilder: (ctx, i) {
@@ -9895,6 +9898,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                 ),
                 Expanded(
                   child: ListView.builder(
+                        cacheExtent: 420,
                     controller: _tableLeftScrollCtrl,
                     itemCount: filtered.length,
                     itemExtent: rowH,
@@ -10102,6 +10106,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     // Dữ liệu từng học sinh
                     Expanded(
                       child: ListView.builder(
+                        cacheExtent: 420,
                         controller: _tableRightScrollCtrl,
                         itemCount: filtered.length,
                         itemExtent: rowH,
