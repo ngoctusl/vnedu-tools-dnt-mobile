@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'app_shared_data_store.dart';
 import 'vnedu_v2_api_service.dart';
 
 /// Các cơ chế ký số hỗ trợ trên vnEdu Hồ sơ giáo dục (`app.kyso.serv.*`)
@@ -322,13 +323,42 @@ class HoSoFavoriteFile {
 }
 
 /// Dịch vụ Hồ sơ giáo dục & Ký số 100% Native (không nhảy qua WebView).
-/// Kết nối trực tiếp cụm API `app.kyso.serv.*` trong phiên đăng nhập vnEdu v5.
+/// Liên kết trực tiếp với AppSharedDataStore (năm học chuẩn 2026, phiên vnEdu)
+/// và cụm API `app.kyso.serv.*`.
 class HoSoGiaoDucService {
   HoSoGiaoDucService._();
 
   static const String _prefFavFolders = 'dnt_hoso_fav_folders_v1';
   static const String _prefFavFiles = 'dnt_hoso_fav_files_v1';
   static const String _prefKySoConfig = 'dnt_hoso_kyso_config_v1';
+
+  /// Lấy mã năm học 4 chữ số chuẩn vnEdu (vd: tháng 1/2027 -> "2026", từ "2026 - 2027" -> "2026")
+  /// đồng bộ trực tiếp từ Kho dữ liệu chung `AppSharedDataStore.instance`.
+  static String resolveAppNamHoc({String? override}) {
+    final now = DateTime.now();
+    final vnDefault = (now.month < 8 ? now.year - 1 : now.year).toString();
+    final candidates = <String>[
+      if (override != null && override.trim().isNotEmpty) override.trim(),
+      AppSharedDataStore.instance.namHoc.trim(),
+      AppSharedDataStore.instance.effectiveSchoolYear.trim(),
+    ];
+    for (final raw in candidates) {
+      final m = RegExp(r'(\d{4})').firstMatch(raw);
+      if (m != null) {
+        final y = int.tryParse(m.group(1)!) ?? 0;
+        if (y >= 2018 && y <= now.year + 1) {
+          return y.toString();
+        }
+      }
+    }
+    return vnDefault;
+  }
+
+  static String formatSchoolYearLabel(String appNamHoc) {
+    final y = int.tryParse(appNamHoc.trim());
+    if (y == null) return appNamHoc;
+    return '$y - ${y + 1}';
+  }
 
   // ---------------- Favorites & Config Persistence ----------------
 
@@ -456,7 +486,6 @@ class HoSoGiaoDucService {
       };
     }
     try {
-      // Đảm bảo lõi __v2Call đã được nạp trong trang vnEdu
       await VnEduV2ApiService.checkKySoCredentials(controller);
     } catch (_) {}
     try {
@@ -498,68 +527,106 @@ return (async () => {
     InAppWebViewController? controller, {
     bool force = false,
     bool hopTaiLieu = false,
+    String? namHocOverride,
   }) async {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
+
     final res = await _runJs(
       controller,
       r'''
-const ctx = window.__v2Context ? window.__v2Context() : { namHoc: String(new Date().getFullYear()) };
-const primaryCall = hopTaiLieu
-  ? 'app.kyso.serv.thumuc.getListHopTaiLieu'
-  : 'app.kyso.serv.thumuc.getList2';
-
-const [treeRes, quotaRes] = await Promise.all([
-  window.__v2Call(primaryCall, { node: 'root', id: 'root', app_nam_hoc: ctx.namHoc }, 'GET', 12000, { force: !!force, ttlMs: 45000 }),
-  window.__v2Call('app.kyso.serv.file.checkDungLuongHss', { app_nam_hoc: ctx.namHoc }, 'GET', 8000, { force: !!force, ttlMs: 60000 }),
-]);
-
-let rawTree = treeRes.data;
-let usedCall = primaryCall;
+const ctx = window.__v2Context ? window.__v2Context() : {};
+const year = String(namHoc || ctx.namHoc || '').trim();
 
 const hasNodes = (d) => {
   if (!d) return false;
   if (Array.isArray(d)) return d.length > 0;
   if (typeof d === 'object') {
-    const arr = d.children || d.data || d.items || d.rows || d.list;
-    return Array.isArray(arr) && arr.length > 0;
+    if (d.success === false) return false;
+    const arr = d.children || d.data || d.items || d.rows || d.list || d.nodes;
+    if (Array.isArray(arr) && arr.length > 0) return true;
+    if (d.data && typeof d.data === 'object') {
+      const inner = d.data.children || d.data.items || d.data.rows || d.data.list;
+      if (Array.isArray(inner) && inner.length > 0) return true;
+    }
   }
   return false;
 };
 
-if (!hasNodes(rawTree) && !hopTaiLieu) {
-  const fb1 = await window.__v2Call('app.kyso.serv.thumuc.getList3', { node: 'root', app_nam_hoc: ctx.namHoc }, 'GET', 10000, { force: !!force, ttlMs: 45000 });
-  if (hasNodes(fb1.data)) {
-    rawTree = fb1.data;
-    usedCall = 'app.kyso.serv.thumuc.getList3';
-  } else {
-    const fb2 = await window.__v2Call('app.kyso.serv.thumuc.getListRootMenu', { app_nam_hoc: ctx.namHoc }, 'GET', 10000, { force: !!force, ttlMs: 45000 });
-    if (hasNodes(fb2.data)) {
-      rawTree = fb2.data;
-      usedCall = 'app.kyso.serv.thumuc.getListRootMenu';
-    }
+const attempts = hopTaiLieu
+  ? [
+      ['app.kyso.serv.thumuc.getListHopTaiLieu', { node: 'root', app_nam_hoc: year, nam_hoc: year }],
+      ['app.kyso.serv.thumuc.getListHopTaiLieu', { node: '0', app_nam_hoc: year, nam_hoc: year }],
+      ['app.kyso.serv.thumuc.getListHopTaiLieu', { app_nam_hoc: year, nam_hoc: year }],
+    ]
+  : [
+      ['app.kyso.serv.thumuc.getList2', { node: 'root', app_nam_hoc: year, nam_hoc: year }],
+      ['app.kyso.serv.thumuc.getList2', { node: '0', app_nam_hoc: year, nam_hoc: year }],
+      ['app.kyso.serv.thumuc.getList2', { app_nam_hoc: year, nam_hoc: year }],
+      ['app.kyso.serv.thumuc.getList3', { node: 'root', app_nam_hoc: year, nam_hoc: year }],
+      ['app.kyso.serv.thumuc.getListRootMenu', { app_nam_hoc: year, nam_hoc: year }],
+    ];
+
+let rawTree = null;
+let usedCall = '';
+let lastErr = '';
+let sessionExpired = false;
+
+const quotaPromise = window.__v2Call(
+  'app.kyso.serv.file.checkDungLuongHss',
+  { app_nam_hoc: year, nam_hoc: year },
+  'GET',
+  8000,
+  { force: !!force, ttlMs: 60000 }
+);
+
+for (const [ep, params] of attempts) {
+  const r = await window.__v2Call(ep, params, 'GET', 12000, { force: !!force, ttlMs: 45000 });
+  if (r.sessionExpired) {
+    sessionExpired = true;
+    lastErr = r.error || 'Phiên đăng nhập vnEdu đã hết hạn.';
+    break;
+  }
+  if (hasNodes(r.data)) {
+    rawTree = r.data;
+    usedCall = ep;
+    break;
+  }
+  if (r.data && r.data.success === false && (r.data.msg || r.data.message)) {
+    lastErr = String(r.data.msg || r.data.message);
+  } else if (!r.ok && r.error) {
+    lastErr = String(r.error);
   }
 }
 
-if (treeRes.sessionExpired) {
-  return { ok: false, sessionExpired: true, error: treeRes.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+const quotaRes = await quotaPromise;
+
+if (sessionExpired) {
+  return { ok: false, sessionExpired: true, error: lastErr };
 }
 
 return {
-  ok: hasNodes(rawTree) || treeRes.ok,
-  namHoc: ctx.namHoc || '',
+  ok: hasNodes(rawTree),
+  namHoc: year,
   usedCall,
   tree: rawTree || [],
-  quota: quotaRes.data || null,
-  error: !treeRes.ok && !hasNodes(rawTree) ? (treeRes.error || 'Không tải được cây thư mục Hồ sơ giáo dục.') : '',
+  quota: (quotaRes && quotaRes.ok && quotaRes.data && quotaRes.data.success !== false) ? quotaRes.data : null,
+  error: hasNodes(rawTree)
+    ? ''
+    : (lastErr || `Chưa có thư mục Hồ sơ giáo dục cho năm học ${year}.`),
 };
 ''',
-      args: {'force': force, 'hopTaiLieu': hopTaiLieu},
+      args: {
+        'force': force,
+        'hopTaiLieu': hopTaiLieu,
+        'namHoc': effectiveNamHoc,
+      },
     );
 
     if (res['ok'] != true) return res;
     final folders = _parseFolderList(res['tree'], parentPath: '');
     return {
       'ok': true,
-      'namHoc': (res['namHoc'] ?? '').toString(),
+      'namHoc': (res['namHoc'] ?? effectiveNamHoc).toString(),
       'usedCall': (res['usedCall'] ?? '').toString(),
       'folders': folders,
       'quota': res['quota'],
@@ -578,7 +645,25 @@ return {
         if (raw[k] is List) {
           list = raw[k] as List;
           break;
+        } else if (raw[k] is Map) {
+          final inner = raw[k] as Map;
+          for (final ik in const ['children', 'items', 'rows', 'list', 'nodes']) {
+            if (inner[ik] is List) {
+              list = inner[ik] as List;
+              break;
+            }
+          }
+          if (list.isNotEmpty) break;
         }
+      }
+    }
+
+    // Nếu node duy nhất là wrapper 'root', mở thẳng children bên trong
+    if (list.length == 1 && list.first is Map) {
+      final only = Map<String, dynamic>.from(list.first as Map);
+      final oid = _pickStr(only, ['id', 'thu_muc_id']).toLowerCase();
+      if ((oid == 'root' || oid == '0') && only['children'] is List) {
+        return _parseFolderList(only['children'], parentPath: parentPath);
       }
     }
 
@@ -623,20 +708,23 @@ return {
     InAppWebViewController? controller, {
     required String folderId,
     String folderName = '',
+    String? namHocOverride,
     bool force = false,
     int page = 1,
     int limit = 100,
   }) async {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     final res = await _runJs(
       controller,
       r'''
-const ctx = window.__v2Context ? window.__v2Context() : { namHoc: String(new Date().getFullYear()) };
+const year = String(namHoc || '').trim();
 const start = Math.max(0, (Number(page) - 1) * Number(limit));
 const params = {
   folder_id: String(folderId || ''),
   thu_muc_id: String(folderId || ''),
   id_thu_muc: String(folderId || ''),
-  app_nam_hoc: ctx.namHoc,
+  app_nam_hoc: year,
+  nam_hoc: year,
   page: Number(page) || 1,
   start,
   limit: Number(limit) || 100,
@@ -656,6 +744,7 @@ return {
 ''',
       args: {
         'folderId': folderId,
+        'namHoc': effectiveNamHoc,
         'force': force,
         'page': page,
         'limit': limit,
@@ -683,14 +772,17 @@ return {
   /// Tải danh sách file đã xóa trong Thùng rác (`app.kyso.serv.file.getListFileDaXoa`)
   static Future<Map<String, dynamic>> fetchDeletedFiles(
     InAppWebViewController? controller, {
+    String? namHocOverride,
     bool force = false,
   }) async {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     final res = await _runJs(
       controller,
       r'''
-const ctx = window.__v2Context ? window.__v2Context() : { namHoc: String(new Date().getFullYear()) };
+const year = String(namHoc || '').trim();
 const r = await window.__v2Call('app.kyso.serv.file.getListFileDaXoa', {
-  app_nam_hoc: ctx.namHoc,
+  app_nam_hoc: year,
+  nam_hoc: year,
   page: 1,
   start: 0,
   limit: 100,
@@ -702,7 +794,7 @@ return {
   error: r.ok ? '' : (r.error || 'Không tải được thùng rác hồ sơ.'),
 };
 ''',
-      args: {'force': force},
+      args: {'force': force, 'namHoc': effectiveNamHoc},
     );
 
     if (res['ok'] != true) return res;
@@ -723,20 +815,23 @@ return {
   static Future<Map<String, dynamic>> restoreDeletedFile(
     InAppWebViewController? controller, {
     required String fileId,
+    String? namHocOverride,
   }) {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     return _runJs(
       controller,
       r'''
 const r = await window.__v2Call('app.kyso.serv.file.rollbackRecycle', {
   id: String(fileId),
   file_id: String(fileId),
+  app_nam_hoc: String(namHoc),
 }, 'POST', 10000, { mutation: true });
 return {
   ok: r.ok,
   message: (r.data && (r.data.msg || r.data.message)) || (r.ok ? 'Đã khôi phục file.' : r.error || 'Không khôi phục được file.'),
 };
 ''',
-      args: {'fileId': fileId},
+      args: {'fileId': fileId, 'namHoc': effectiveNamHoc},
     );
   }
 
@@ -826,13 +921,15 @@ return {
   static Future<Map<String, dynamic>> fetchFileHistory(
     InAppWebViewController? controller, {
     required String fileId,
+    String? namHocOverride,
   }) {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     return _runJs(
       controller,
       r'''
 const [histRes, checkRes] = await Promise.all([
-  window.__v2Call('app.kyso.serv.file.getHistory', { file_id: String(fileId), id: String(fileId) }, 'GET', 10000, { force: true }),
-  window.__v2Call('app.kyso.serv.file.checkFileKySo', { file_id: String(fileId), id: String(fileId) }, 'GET', 10000, { force: true }),
+  window.__v2Call('app.kyso.serv.file.getHistory', { file_id: String(fileId), id: String(fileId), app_nam_hoc: String(namHoc) }, 'GET', 10000, { force: true }),
+  window.__v2Call('app.kyso.serv.file.checkFileKySo', { file_id: String(fileId), id: String(fileId), app_nam_hoc: String(namHoc) }, 'GET', 10000, { force: true }),
 ]);
 const history = window.__v2ExtractList ? window.__v2ExtractList(histRes) : [];
 return {
@@ -842,7 +939,7 @@ return {
   error: (!histRes.ok && !checkRes.ok) ? (histRes.error || checkRes.error || '') : '',
 };
 ''',
-      args: {'fileId': fileId},
+      args: {'fileId': fileId, 'namHoc': effectiveNamHoc},
     );
   }
 
@@ -851,7 +948,9 @@ return {
     InAppWebViewController? controller, {
     required String fileId,
     required String note,
+    String? namHocOverride,
   }) {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     return _runJs(
       controller,
       r'''
@@ -860,13 +959,14 @@ const r = await window.__v2Call('app.kyso.serv.file.saveNote', {
   file_id: String(fileId),
   note: String(note || ''),
   ghi_chu: String(note || ''),
+  app_nam_hoc: String(namHoc),
 }, 'POST', 10000, { mutation: true });
 return {
   ok: r.ok,
   message: (r.data && (r.data.msg || r.data.message)) || (r.ok ? 'Đã lưu ghi chú.' : r.error || 'Không lưu được ghi chú.'),
 };
 ''',
-      args: {'fileId': fileId, 'note': note},
+      args: {'fileId': fileId, 'note': note, 'namHoc': effectiveNamHoc},
     );
   }
 
@@ -875,7 +975,9 @@ return {
     InAppWebViewController? controller, {
     required String fileId,
     required String fileName,
+    String? namHocOverride,
   }) async {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     final res = await _runJs(
       controller,
       r'''
@@ -884,7 +986,7 @@ const qs = new URLSearchParams({
   call: 'app.kyso.serv.file.downloadFile',
   id: String(fileId),
   file_id: String(fileId),
-  app_nam_hoc: ctx.namHoc || '',
+  app_nam_hoc: String(namHoc || ctx.namHoc || ''),
   my_token: ctx.myToken || '',
   my_user_id: ctx.userId || '',
 });
@@ -935,7 +1037,7 @@ if (buf.byteLength > 18 * 1024 * 1024) {
 }
 return { ok: true, base64: arrayBufferToBase64(buf), bytes: buf.byteLength, contentType: ct };
 ''',
-      args: {'fileId': fileId},
+      args: {'fileId': fileId, 'namHoc': effectiveNamHoc},
     );
 
     if (res['ok'] != true) return res;
@@ -967,16 +1069,19 @@ return { ok: true, base64: arrayBufferToBase64(buf), bytes: buf.byteLength, cont
   // ---------------- Digital Signature Engine (`app.kyso.serv.*`) ----------------
 
   /// Tự động lấy thông tin chứng thư số (SmartCA / MySign / BCY / VNPT Plugin)
+  /// Kết hợp cầu nối SmartCA + gọi trực tiếp `app.kyso.serv.base.checkCredentials` với đúng năm học chuẩn.
   static Future<Map<String, dynamic>> fetchKySoCredentials(
     InAppWebViewController? controller, {
     Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)?
         onBridgeCall,
+    String? namHocOverride,
   }) async {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     String account = '';
     String serial = '';
     String ownerName = '';
 
-    // 1. Ưu tiên đọc từ cầu nối SmartCA có sẵn (lấy chứng thư mặc định của tài khoản)
+    // 1. Gọi cầu nối SmartCA chung toàn app (đã đồng bộ với Sổ điểm & Học bạ)
     if (onBridgeCall != null) {
       try {
         final info = await onBridgeCall('MOBILE_SDTH_GET_SMARTCA_INFO', {});
@@ -988,19 +1093,85 @@ return { ok: true, base64: arrayBufferToBase64(buf), bytes: buf.byteLength, cont
       } catch (_) {}
     }
 
-    // 2. Kiểm tra thêm credentials & license trực tiếp trên app.kyso.serv.*
-    final credRes = await VnEduV2ApiService.checkKySoCredentials(
-      controller,
-      force: true,
-    );
+    // 2. Nếu vẫn thiếu, gọi trực tiếp app.kyso.serv.base.checkCredentials với đúng app_nam_hoc chuẩn
+    if (account.isEmpty || serial.isEmpty) {
+      final direct = await _runJs(
+        controller,
+        r'''
+const year = String(namHoc || '').trim();
+const isValidSeri = (val) => {
+  const s = String(val || '').trim();
+  return s.length >= 16 && !s.includes('@') && /^[0-9a-fA-F-]+$/.test(s);
+};
+const pickDeep = (obj, found = { acc: '', seri: '', owner: '' }) => {
+  if (!obj || typeof obj !== 'object') return found;
+  if (Array.isArray(obj)) {
+    const sorted = [...obj].sort((a, b) => {
+      const ma = a && (a.mac_dinh === 1 || a.mac_dinh === '1' || a.mac_dinh === true) ? 0 : 1;
+      const mb = b && (b.mac_dinh === 1 || b.mac_dinh === '1' || b.mac_dinh === true) ? 0 : 1;
+      return ma - mb;
+    });
+    for (const it of sorted) pickDeep(it, found);
+    return found;
+  }
+  if (!found.acc && obj.tai_khoan_ks && String(obj.tai_khoan_ks).trim() !== 'null') {
+    found.acc = String(obj.tai_khoan_ks).trim();
+  }
+  if (!found.seri && obj.seri && isValidSeri(obj.seri)) {
+    found.seri = String(obj.seri).trim();
+  }
+  if (!found.owner && obj.ten_tai_khoan_ks && String(obj.ten_tai_khoan_ks).trim() !== 'null') {
+    found.owner = String(obj.ten_tai_khoan_ks).trim();
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (v && typeof v === 'object') {
+      pickDeep(v, found);
+    } else if (v !== null && v !== undefined) {
+      const s = String(v).trim();
+      if (!s || s === 'null' || s === 'undefined') continue;
+      const kl = k.toLowerCase();
+      if (!found.acc && (/^0\d{11}$/.test(s) || /^(?:tai_khoan_ks|userid|smartcaaccount|smartca_account|cccd|mst|so_cccd)$/.test(kl))) {
+        found.acc = s;
+      }
+      if (!found.seri && isValidSeri(s) && /^(?:seri|serial|serial_number|serialnumber|cert_serial|serial_cts|smartcaseri)$/.test(kl)) {
+        found.seri = s;
+      }
+    }
+  }
+  return found;
+};
+
+const variants = [
+  { type: '0', not_all: '1', app_nam_hoc: year },
+  { type: 'smartca', app_nam_hoc: year },
+  { type: '1', app_nam_hoc: year },
+  { type: '2', app_nam_hoc: year },
+  { app_nam_hoc: year },
+];
+const found = { acc: '', seri: '', owner: '' };
+for (const params of variants) {
+  if (found.acc && found.seri) break;
+  const r = await window.__v2Call('app.kyso.serv.base.checkCredentials', params, 'POST', 9000, { force: true });
+  if (r.ok && r.data) {
+    pickDeep(r.data, found);
+  }
+}
+return { ok: !!(found.acc || found.seri), account: found.acc, serial: found.seri, ownerName: found.owner };
+''',
+        args: {'namHoc': effectiveNamHoc},
+      );
+      if (direct['ok'] == true) {
+        if (account.isEmpty) account = (direct['account'] ?? '').toString().trim();
+        if (serial.isEmpty) serial = (direct['serial'] ?? '').toString().trim();
+        if (ownerName.isEmpty) ownerName = (direct['ownerName'] ?? '').toString().trim();
+      }
+    }
 
     return {
-      'ok': account.isNotEmpty || serial.isNotEmpty || credRes['ok'] == true,
+      'ok': account.isNotEmpty || serial.isNotEmpty,
       'account': account,
       'serial': serial,
       'ownerName': ownerName,
-      'credentials': credRes['credentials'],
-      'license': credRes['license'],
     };
   }
 
@@ -1009,12 +1180,14 @@ return { ok: true, base64: arrayBufferToBase64(buf), bytes: buf.byteLength, cont
     InAppWebViewController? controller, {
     required HoSoFile file,
     required KySoConfig config,
+    String? namHocOverride,
   }) async {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     return _runJs(
       controller,
       r'''
-const ctx = window.__v2Context ? window.__v2Context() : { namHoc: String(new Date().getFullYear()) };
-const yearNum = Number(ctx.namHoc) || new Date().getFullYear();
+const yearStr = String(namHoc || '').trim();
+const yearNum = Number(yearStr) || 2026;
 const acc = String(account || '').trim();
 const ser = String(serial || '').trim();
 const prov = String(provider || 'smartca').toLowerCase();
@@ -1022,7 +1195,6 @@ const pos = String(position || 'auto');
 const reasonText = String(reason || 'Ký duyệt hồ sơ giáo dục');
 const roleNum = Number(role) || 1;
 
-// Tọa độ gợi ý nếu server hỗ trợ đặt vị trí chữ ký
 const posCoords = {
   auto: { page: 0, x: 0, y: 0 },
   bottom_right: { page: -1, x: 380, y: 60 },
@@ -1042,7 +1214,6 @@ const dataKyItem = {
   y: posCoords.y,
 };
 
-// Chọn bộ endpoint theo nhà cung cấp ký số
 let hashEndpoints = ['app.kyso.serv.smartca.hashFile', 'app.kyso.hocba.serv.smartca.hashFile'];
 let signEndpoints = ['app.kyso.serv.smartca.sign', 'app.kyso.hocba.serv.smartca.sign'];
 
@@ -1057,11 +1228,11 @@ if (prov === 'mysign') {
   signEndpoints = ['app.kyso.serv.vnptplugin.sign', 'app.kyso.serv.kysoit3.sign'];
 }
 
-// 1) Gọi hashFile
 let hashRes = null;
 let hashUsed = '';
 for (const ep of hashEndpoints) {
   const r = await window.__v2Call(ep, {
+    app_nam_hoc: yearStr,
     'data[dataKy]': JSON.stringify([dataKyItem]),
     'data[role]': String(roleNum),
     file_id: String(fileId),
@@ -1085,7 +1256,6 @@ if (!hashRes || !hashRes.ok || (hashRes.data && hashRes.data.success === false))
   return { ok: false, stage: 'hash', endpoint: hashUsed, error: String(errMsg) };
 }
 
-// Chuẩn hóa payload hash để đẩy vào bước sign
 let hashItems = [];
 const hd = hashRes.data;
 if (Array.isArray(hd)) {
@@ -1098,11 +1268,11 @@ if (Array.isArray(hd)) {
   hashItems = [hd];
 }
 
-// 2) Gọi sign (đẩy yêu cầu xác nhận về app SmartCA / MySign / BCY)
 let signRes = null;
 let signUsed = '';
 for (const ep of signEndpoints) {
   const r = await window.__v2Call(ep, {
+    app_nam_hoc: yearStr,
     data: JSON.stringify(hashItems),
     file_id: String(fileId),
     id: String(fileId),
@@ -1134,6 +1304,7 @@ return {
 };
 ''',
       args: {
+        'namHoc': effectiveNamHoc,
         'fileId': file.id,
         'version': file.version,
         'ext': file.ext,
@@ -1151,13 +1322,15 @@ return {
   static Future<Map<String, dynamic>> checkFileSignStatus(
     InAppWebViewController? controller, {
     required String fileId,
+    String? namHocOverride,
   }) {
+    final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     return _runJs(
       controller,
       r'''
 const [c1, c2] = await Promise.all([
-  window.__v2Call('app.kyso.serv.file.checkFileKySo', { id: String(fileId), file_id: String(fileId) }, 'POST', 10000, { force: true }),
-  window.__v2Call('app.kyso.serv.file.checkFileKySo2', { id: String(fileId), file_id: String(fileId) }, 'GET', 10000, { force: true }),
+  window.__v2Call('app.kyso.serv.file.checkFileKySo', { id: String(fileId), file_id: String(fileId), app_nam_hoc: String(namHoc) }, 'POST', 10000, { force: true }),
+  window.__v2Call('app.kyso.serv.file.checkFileKySo2', { id: String(fileId), file_id: String(fileId), app_nam_hoc: String(namHoc) }, 'GET', 10000, { force: true }),
 ]);
 const d = (c1.ok && c1.data) ? c1.data : (c2.data || null);
 const signed = Boolean(
@@ -1176,7 +1349,7 @@ return {
   data: d,
 };
 ''',
-      args: {'fileId': fileId},
+      args: {'fileId': fileId, 'namHoc': effectiveNamHoc},
     );
   }
 

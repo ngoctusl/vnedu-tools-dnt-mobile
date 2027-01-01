@@ -117,12 +117,19 @@
       urlParams.get('my_user_id') ||
       info.myUserId ||
       '';
-    const year = String(
+    const _nowDt = new Date();
+    const _vnDefaultYear = String(_nowDt.getMonth() < 7 ? (_nowDt.getFullYear() - 1) : _nowDt.getFullYear());
+    const rawYear = String(
       info.namHoc ||
         window.app_nam_hoc ||
+        window.__autoNamHoc ||
+        window.phpviet_nam_hoc ||
         urlParams.get('app_nam_hoc') ||
-        new Date().getFullYear()
+        (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.app_nam_hoc) ||
+        _vnDefaultYear
     ).trim();
+    const mYear = rawYear.match(/(\d{4})/);
+    const year = mYear ? mYear[1] : _vnDefaultYear;
     const classes =
       st.schoolClassesInfo && Array.isArray(st.schoolClassesInfo.classes)
         ? st.schoolClassesInfo.classes

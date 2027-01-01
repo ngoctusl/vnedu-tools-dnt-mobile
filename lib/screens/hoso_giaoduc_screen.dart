@@ -41,7 +41,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   bool _loadingTrash = false;
   String? _treeError;
   String? _filesError;
-  String _namHoc = '';
+  String _namHoc = HoSoGiaoDucService.resolveAppNamHoc();
   String _quotaLabel = '';
 
   List<HoSoFolder> _rootFolders = [];
@@ -145,6 +145,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       final cred = await HoSoGiaoDucService.fetchKySoCredentials(
         widget.getWebController(),
         onBridgeCall: widget.onBridgeCall,
+        namHocOverride: _namHoc,
       );
       if (cred['ok'] == true) {
         final acc = (cred['account'] ?? '').toString().trim();
@@ -180,6 +181,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       widget.getWebController(),
       force: force,
       hopTaiLieu: _hopTaiLieuMode,
+      namHocOverride: _namHoc,
     );
     if (!mounted) return;
 
@@ -187,13 +189,11 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       final folders = (res['folders'] as List<HoSoFolder>?) ?? [];
       final quota = res['quota'];
       String quotaText = '';
-      if (quota is Map) {
+      if (quota is Map && quota['success'] != false) {
         final used = quota['used'] ?? quota['da_dung'] ?? quota['dung_luong'];
         final total = quota['total'] ?? quota['tong'] ?? quota['max'];
         if (used != null && total != null) {
           quotaText = '$used / $total';
-        } else if (quota['msg'] != null && quota['msg'].toString().trim().isNotEmpty) {
-          quotaText = quota['msg'].toString().trim();
         }
       }
       setState(() {
@@ -326,6 +326,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       widget.getWebController(),
       folderId: folderId,
       folderName: folderName,
+      namHocOverride: _namHoc,
       force: force,
     );
     if (!mounted) return;
@@ -347,6 +348,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
     setState(() => _loadingTrash = true);
     final res = await HoSoGiaoDucService.fetchDeletedFiles(
       widget.getWebController(),
+      namHocOverride: _namHoc,
       force: force,
     );
     if (!mounted) return;
@@ -392,6 +394,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       widget.getWebController(),
       fileId: file.id,
       fileName: file.name,
+      namHocOverride: _namHoc,
     );
     if (!mounted) return;
     setState(() => _downloadingIds.remove(file.id));
@@ -680,6 +683,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
         widget.getWebController(),
         file: file,
         config: config,
+        namHocOverride: _namHoc,
       );
       if (!mounted) break;
 
@@ -1228,9 +1232,44 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Hồ sơ giáo dục${_namHoc.isNotEmpty ? ' • $_namHoc' : ''}',
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                          InkWell(
+                            onTap: () async {
+                              final curY = int.tryParse(_namHoc) ?? (DateTime.now().month < 8 ? DateTime.now().year - 1 : DateTime.now().year);
+                              final choices = [curY, curY - 1, curY - 2, curY + 1].toSet().toList()..sort((a, b) => b.compareTo(a));
+                              final picked = await showMenu<String>(
+                                context: context,
+                                position: const RelativeRect.fromLTRB(40, 100, 160, 0),
+                                items: choices
+                                    .map((y) => PopupMenuItem<String>(
+                                          value: y.toString(),
+                                          child: Text('Năm học $y - ${y + 1}'),
+                                        ))
+                                    .toList(),
+                              );
+                              if (picked != null && picked != _namHoc && mounted) {
+                                setState(() {
+                                  _namHoc = picked;
+                                  _breadcrumb = [];
+                                  _activeFolderId = '';
+                                  _activeFolderName = '';
+                                  _currentFiles = [];
+                                });
+                                _loadFolderTree(force: true);
+                              }
+                            },
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'Hồ sơ giáo dục • ${HoSoGiaoDucService.formatSchoolYearLabel(_namHoc)}',
+                                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const Icon(Icons.arrow_drop_down_rounded, size: 18),
+                              ],
+                            ),
                           ),
                           if (_quotaLabel.isNotEmpty)
                             Text(

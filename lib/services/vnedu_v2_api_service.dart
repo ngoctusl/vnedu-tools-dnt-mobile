@@ -86,8 +86,8 @@ class VnEduV2ApiService {
   static const String kModTaiSanThietBi = 'app.taisanthietbi.main';
 
   static const String _coreBootstrapJs = r'''
-if (window.__v2CoreVer !== 6) {
-  window.__v2CoreVer = 6;
+if (window.__v2CoreVer !== 7) {
+  window.__v2CoreVer = 7;
   window.__v2Inflight = window.__v2Inflight || {};
   window.__v2RamCache = window.__v2RamCache || new Map();
 
@@ -107,12 +107,15 @@ if (window.__v2CoreVer !== 6) {
       ? window.location.origin
       : 'https://vnedu.vn';
     const urlParams = new URLSearchParams((window.location && window.location.search) || '');
+    const _nowDt = new Date();
+    const _vnDefaultNamHoc = String(_nowDt.getMonth() < 7 ? (_nowDt.getFullYear() - 1) : _nowDt.getFullYear());
     const namHoc = String(
       window.app_nam_hoc ||
       window.__autoNamHoc ||
+      window.phpviet_nam_hoc ||
       urlParams.get('app_nam_hoc') ||
       (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.app_nam_hoc) ||
-      new Date().getFullYear()
+      _vnDefaultNamHoc
     ).trim();
     const myToken = String(
       window.__autoMyToken ||
