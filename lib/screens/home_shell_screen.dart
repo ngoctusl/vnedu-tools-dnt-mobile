@@ -95,6 +95,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   Map<String, dynamic>? _detectedVnEduRoles;
   String _selectedUtilityTierFilter = 'all';
   bool _roleDetectRunning = false;
+  bool _accountMismatchDialogOpen = false;
   bool _hasAutoDetectedRolesThisSession = false;
   PendingLawUpdate? _pendingLawUpdate;
   AppliedLawConfig _appliedLawConfig = const AppliedLawConfig();
@@ -3097,6 +3098,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         },
       );
       if (res['ok'] == true) {
+        final allowProceed = await _verifyBoundAccountOrPrompt(res);
+        if (!allowProceed) {
+          return {
+            'ok': false,
+            'error': 'Đã hủy đồng bộ tài khoản mới để quay lại tài khoản cũ.',
+          };
+        }
         _hasAutoDetectedRolesThisSession = true;
         AppSharedDataStore.instance.ingestRoleDetection(res);
         _offlineCache.loadDashboardData().then((d) => AppSharedDataStore.instance.ingestOfflineDashboard(d)).catchError((_) {});

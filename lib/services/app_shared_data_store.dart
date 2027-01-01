@@ -409,7 +409,26 @@ class AppSharedDataStore extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Xóa dữ liệu lưu trữ cục bộ của một năm học cũ (không ảnh hưởng năm học đang chọn)
+  /// Xóa sạch toàn bộ dữ liệu trong RAM khi chuyển sang tài khoản vnEdu mới
+  Future<void> resetForNewAccount() async {
+    detectedSchoolName = '';
+    detectedTeacherName = '';
+    detectedDepartment = '';
+    activeHomeroomLopId = '';
+    activeHomeroomLopName = '';
+    customSchoolName = '';
+    customTeacherName = '';
+    customDepartment = '';
+    kySoGvbmPending = 0;
+    kySoGvcnReady = 0;
+    kySoBghPending = 0;
+    _cachedYears
+      ..clear()
+      ..add(appNamHocCode);
+    notifyListeners();
+  }
+
+    /// Xóa dữ liệu lưu trữ cục bộ của một năm học cũ (không ảnh hưởng năm học đang chọn)
   Future<void> clearYearBucket(String yearCode) async {
     final code = normalizeNamHocCode(yearCode);
     if (code == appNamHocCode) return;

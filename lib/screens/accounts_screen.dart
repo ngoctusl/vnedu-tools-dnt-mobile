@@ -424,13 +424,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    value: isDefault,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Đặt làm tài khoản đăng nhập mặc định'),
-                    onChanged: (v) => setDialogState(() => isDefault = v ?? true),
-                  ),
+
                 ],
               ),
             ),
@@ -454,19 +448,58 @@ class _AccountsScreenState extends State<AccountsScreen>
 
     if (saved == true) {
       final cleanUser = userCtrl.text.trim();
+      final currentSingle = widget.accounts.isNotEmpty ? widget.accounts.first : existing;
+      final isSwitchingUser = currentSingle != null &&
+          currentSingle.username.trim().isNotEmpty &&
+          currentSingle.username.trim().toLowerCase() != cleanUser.toLowerCase();
+
+      if (isSwitchingUser && mounted) {
+        final confirmSwitch = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dCtx) => AlertDialog(
+            title: const Text('Đổi sang tài khoản vnEdu khác?'),
+            content: Text(
+              'Máy đang lưu dữ liệu của tài khoản "${currentSingle.label.isNotEmpty ? currentSingle.label : currentSingle.username}".\n\n'
+              '• Chọn "Giữ tài khoản cũ" để tiếp tục dùng dữ liệu hiện có.\n'
+              '• Chọn "Dùng tài khoản mới" sẽ XÓA TOÀN BỘ dữ liệu cục bộ cũ để tránh sai lệch giữa 2 tài khoản.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx, false),
+                child: const Text('Giữ tài khoản cũ'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+                onPressed: () => Navigator.pop(dCtx, true),
+                child: const Text('Dùng tài khoản mới (Xóa dữ liệu cũ)'),
+              ),
+            ],
+          ),
+        );
+        if (confirmSwitch != true) return;
+        await widget.vault.wipeAllUserDataForAccountSwitch();
+        await AppSharedDataStore.instance.resetForNewAccount();
+      }
+
       final preservedLabel =
-          (existing != null && existing.username.trim() == cleanUser)
-              ? existing.label.trim()
+          (currentSingle != null && currentSingle.username.trim().toLowerCase() == cleanUser.toLowerCase())
+              ? currentSingle.label.trim()
               : '';
       final acc = VnEduAccount(
-        id: existing?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
+        id: isSwitchingUser
+            ? DateTime.now().millisecondsSinceEpoch.toString()
+            : (currentSingle?.id ?? DateTime.now().millisecondsSinceEpoch.toString()),
         label: preservedLabel,
         username: cleanUser,
         password: passCtrl.text,
-        isDefault: isDefault,
+        isDefault: true,
       );
       final updated = await widget.vault.upsertAccount(acc);
       widget.onDataChanged(updated, widget.settings);
+      if (isSwitchingUser) {
+        await widget.onLoginNow(true);
+      }
     }
   }
 
@@ -803,19 +836,20 @@ class _AccountsScreenState extends State<AccountsScreen>
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        'Tài khoản vnEdu & Đăng nhập',
+                        'Tài khoản vnEdu (1 tài khoản/máy)',
                         style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
                       ),
                     ),
-                    FilledButton.icon(
-                      onPressed: () => _showAccountEditor(),
-                      icon: const Icon(Icons.add, size: 17),
-                      label: const Text('Thêm'),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    if (widget.accounts.isEmpty)
+                      FilledButton.icon(
+                        onPressed: () => _showAccountEditor(),
+                        icon: const Icon(Icons.login_rounded, size: 17),
+                        label: const Text('Thiết lập'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -828,67 +862,89 @@ class _AccountsScreenState extends State<AccountsScreen>
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Text(
-                      'Chưa có tài khoản nào. Bấm "Thêm" để lưu tài khoản vnEdu (mã hóa an toàn trên máy) giúp tự động đăng nhập.',
+                      'Chưa có tài khoản vnEdu. Bấm "Thiết lập" để lưu 1 tài khoản duy nhất (mã hóa an toàn trên máy) giúp tự động đăng nhập & chống lẫn dữ liệu.',
                       style: TextStyle(fontSize: 13),
                     ),
                   )
                 else
-                  ...widget.accounts.map((acc) => Container(
+                  Builder(
+                    builder: (_) {
+                      final acc = widget.accounts.first;
+                      return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         decoration: BoxDecoration(
                           color: cs.surfaceContainerLowest,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: acc.isDefault
-                                ? cs.primary.withValues(alpha: 0.45)
-                                : cs.outlineVariant.withValues(alpha: 0.6),
+                            color: cs.primary.withValues(alpha: 0.45),
                           ),
                         ),
                         child: ListTile(
                           dense: true,
                           leading: Icon(
-                            acc.isDefault
-                                ? Icons.verified_user_rounded
-                                : Icons.account_circle_outlined,
-                            color: acc.isDefault ? cs.primary : Colors.grey,
+                            Icons.verified_user_rounded,
+                            color: cs.primary,
                           ),
                           title: Text(
                             acc.label.isNotEmpty ? acc.label : acc.username,
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          subtitle: Text(
-                            '${acc.username}${acc.isDefault ? "  •  Mặc định" : ""}',
-                          ),
+                          subtitle: Text('${acc.username}  •  Tài khoản duy nhất'),
                           trailing: PopupMenuButton<String>(
                             onSelected: (v) async {
                               if (v == 'use') {
-                                final updated =
-                                    await widget.vault.setDefaultAccount(acc.id);
-                                widget.onDataChanged(updated, widget.settings);
                                 await widget.onLoginNow(true);
                               } else if (v == 'edit') {
                                 await _showAccountEditor(existing: acc);
                               } else if (v == 'delete') {
-                                final updated = await widget.vault.deleteAccount(acc.id);
-                                widget.onDataChanged(updated, widget.settings);
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Đăng xuất & xóa tài khoản?'),
+                                    content: const Text(
+                                      'Ứng dụng chỉ dùng 1 tài khoản duy nhất. Xóa tài khoản này sẽ xóa toàn bộ dữ liệu đồng bộ cũ trên máy để tránh sai lệch khi đăng nhập tài khoản mới.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(dCtx, false),
+                                        child: const Text('Hủy'),
+                                      ),
+                                      FilledButton(
+                                        style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        child: const Text('Xóa & dọn dữ liệu'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok == true) {
+                                  await widget.vault.wipeAllUserDataForAccountSwitch();
+                                  await AppSharedDataStore.instance.resetForNewAccount();
+                                  final updated = await widget.vault.deleteAccount(acc.id);
+                                  widget.onDataChanged(updated, widget.settings);
+                                }
                               }
                             },
                             itemBuilder: (_) => const [
                               PopupMenuItem(
-                                  value: 'use',
-                                  child: Text('🔑 Đăng nhập tài khoản này')),
-                              PopupMenuItem(value: 'edit', child: Text('✏️ Chỉnh sửa')),
-                              PopupMenuItem(value: 'delete', child: Text('🗑️ Xóa')),
+                                value: 'use',
+                                child: Text('🔑 Đăng nhập lại'),
+                              ),
+                              PopupMenuItem(
+                                value: 'edit',
+                                child: Text('✏️ Sửa / Đổi tài khoản'),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text('🗑️ Xóa tài khoản & dọn dữ liệu'),
+                              ),
                             ],
                           ),
-                          onTap: () async {
-                            final updated =
-                                await widget.vault.setDefaultAccount(acc.id);
-                            widget.onDataChanged(updated, widget.settings);
-                            await widget.onLoginNow(true);
-                          },
+                          onTap: () => widget.onLoginNow(true),
                         ),
-                      )),
+                      );
+                    },
+                  ),
                 const Divider(height: 16),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -3510,7 +3566,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.044)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.045)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -3747,7 +3803,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
-                children: cachedYears.map((yCode) {
+                children: cachedYears.map<Widget>((yCode) {
                   final yInt = int.tryParse(yCode) ?? 2026;
                   final isCurrent = yCode == activeYear;
                   return InputChip(
@@ -3774,7 +3830,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                               ),
                             );
                           },
-                    deleteIconTooltipMessage: 'Xóa cache năm học này',
+                    deleteButtonTooltipMessage: 'Xóa cache năm học này',
                   );
                 }).toList(),
               ),
