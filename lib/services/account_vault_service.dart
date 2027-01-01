@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account_model.dart';
 
@@ -124,9 +125,14 @@ class AccountVaultService {
     await prefs.remove(_boundUsernameKey);
   }
 
-  /// Xóa toàn bộ dữ liệu người dùng & bộ nhớ đệm cũ khi chuyển sang tài khoản vnEdu mới
-  /// (giữ lại cài đặt giao diện/cỡ chữ/tự cập nhật của ứng dụng).
-  Future<void> wipeAllUserDataForAccountSwitch() async {
+  /// Xóa đồng bộ toàn bộ dữ liệu người dùng, SharedPreferences và ngữ cảnh WebView
+  /// (CookieManager, WebStorage: LocalStorage/SessionStorage/IndexedDB, WebView cache)
+  /// khi chuyển sang tài khoản vnEdu mới (giữ lại cài đặt giao diện/cỡ chữ/tự cập nhật).
+  Future<void> wipeAllUserDataForAccountSwitch({
+    InAppWebViewController? webController,
+    bool clearCookies = true,
+  }) async {
+    // 1. Xóa SharedPreferences thuộc dữ liệu tài khoản cũ
     final prefs = await SharedPreferences.getInstance();
     final allKeys = prefs.getKeys().toList();
     const keepExact = <String>{
@@ -149,6 +155,47 @@ class AccountVaultService {
       if (keepExact.contains(k)) continue;
       if (keepPrefixes.any((p) => k.startsWith(p))) continue;
       await prefs.remove(k);
+    }
+
+    // 2. Xóa CookieManager đồng bộ
+    if (clearCookies) {
+      try {
+        await CookieManager.instance().deleteAllCookies();
+      } catch (_) {}
+    }
+
+    // 3. Xóa WebStorage (LocalStorage, SessionStorage, IndexedDB)
+    try {
+      await WebStorageManager.instance().deleteAllData();
+    } catch (_) {}
+
+    // 4. Xóa WebView Cache & dọn sạch JS Storage/IndexedDB trên phiên WebView đang mở
+    try {
+      await InAppWebViewController.clearAllCache(includeDiskFiles: true);
+    } catch (_) {}
+
+    if (webController != null) {
+      try {
+        await webController.evaluateJavascript(
+          source: '''
+            (function() {
+              try { window.localStorage && window.localStorage.clear(); } catch (e) {}
+              try { window.sessionStorage && window.sessionStorage.clear(); } catch (e) {}
+              try {
+                if (window.indexedDB && typeof window.indexedDB.databases === 'function') {
+                  window.indexedDB.databases().then(function(dbs) {
+                    (dbs || []).forEach(function(db) {
+                      if (db && db.name) {
+                        try { window.indexedDB.deleteDatabase(db.name); } catch (e) {}
+                      }
+                    });
+                  }).catch(function() {});
+                }
+              } catch (e) {}
+            })();
+          ''',
+        );
+      } catch (_) {}
     }
   }
 

@@ -11,6 +11,8 @@ class SoDiemCalibrationTab extends StatefulWidget {
   final String selectedClass;
   final String selectedSubject;
   final String selectedSemester;
+  final int sheetVersion;
+  final bool isActive;
   final List<String> availableSubjects;
   final Future<Map<String, dynamic>> Function(
     String action,
@@ -29,6 +31,8 @@ class SoDiemCalibrationTab extends StatefulWidget {
     required this.selectedClass,
     required this.selectedSubject,
     required this.selectedSemester,
+    this.sheetVersion = 0,
+    this.isActive = true,
     required this.availableSubjects,
     required this.onBridgeCall,
     required this.onApplyCalibratedRows,
@@ -67,16 +71,21 @@ class _SoDiemCalibrationTabState extends State<SoDiemCalibrationTab> {
   void didUpdateWidget(covariant SoDiemCalibrationTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     final newScope =
-        '${widget.selectedClass}_${widget.selectedSubject}_${widget.selectedSemester}_${widget.sheet?.rows.length ?? 0}_${widget.sheet?.updatedAt ?? ''}';
-    if (newScope != _lastScopeKey) {
-      _reloadAll();
+        '${widget.selectedClass}_${widget.selectedSubject}_${widget.selectedSemester}_${widget.sheet?.rows.length ?? 0}_${widget.sheet?.revision ?? 0}_${widget.sheetVersion}_${widget.sheet?.updatedAt ?? ''}';
+    final justActivated = widget.isActive && !oldWidget.isActive;
+    final classOrSubjectChanged =
+        widget.selectedClass != oldWidget.selectedClass ||
+        widget.selectedSubject != oldWidget.selectedSubject ||
+        widget.selectedSemester != oldWidget.selectedSemester;
+    if (justActivated || newScope != _lastScopeKey) {
+      _reloadAll(preserveUiState: !classOrSubjectChanged && _result != null);
     }
   }
 
-  Future<void> _reloadAll() async {
+  Future<void> _reloadAll({bool preserveUiState = false}) async {
     final sheet = widget.sheet;
     _lastScopeKey =
-        '${widget.selectedClass}_${widget.selectedSubject}_${widget.selectedSemester}_${sheet?.rows.length ?? 0}_${sheet?.updatedAt ?? ''}';
+        '${widget.selectedClass}_${widget.selectedSubject}_${widget.selectedSemester}_${sheet?.rows.length ?? 0}_${sheet?.revision ?? 0}_${widget.sheetVersion}_${sheet?.updatedAt ?? ''}';
 
     if (sheet == null || widget.selectedSemester == 'CN') {
       if (mounted) {
@@ -89,7 +98,9 @@ class _SoDiemCalibrationTabState extends State<SoDiemCalibrationTab> {
       return;
     }
 
-    if (mounted) setState(() => _loading = true);
+    if (!preserveUiState && mounted) {
+      setState(() => _loading = true);
+    }
 
     final cfg = await _calibSvc.loadConfig(
       namHoc: _namHoc,
@@ -333,7 +344,7 @@ class _SoDiemCalibrationTabState extends State<SoDiemCalibrationTab> {
           selectedRelatedSubjects: nextSelected,
         ),
       );
-      await _reloadAll();
+      await _reloadAll(preserveUiState: true);
       _toast('Đã tải ${fetchedRows.length} HS môn $pickedSubject ($pickedSem) để đối chiếu.');
     } catch (e) {
       _toast('Lỗi tải môn đối chiếu: $e', isError: true);
@@ -630,6 +641,7 @@ class _SoDiemCalibrationTabState extends State<SoDiemCalibrationTab> {
 
   /// Đồng bộ kết quả sang Tab 1 (Sổ điểm)
   Future<void> _applyToGradebook({required bool onlyEmptyCells}) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final sheet = widget.sheet;
     final res = _result;
     if (sheet == null || res == null) return;
@@ -699,7 +711,7 @@ class _SoDiemCalibrationTabState extends State<SoDiemCalibrationTab> {
     if (mounted) {
       setState(() => _hasUndo = false);
     }
-    await _reloadAll();
+    await _reloadAll(preserveUiState: true);
   }
 
   @override

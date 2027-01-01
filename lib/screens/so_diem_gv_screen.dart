@@ -43,6 +43,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   String _selectedSubject = TeacherGradebookService.defaultSubjects.first;
   String _selectedSemester = 'HK1';
   int _activeSubTab = 0; // 0: Sổ điểm | 1: Cân đối & Đối chiếu
+  int _sheetSyncVersion = 0; // Tăng mỗi lần sheet thay đổi để Tab 2 không bao giờ đọc stale state
   String _selectedColFilter = 'all'; // 'all' | tx1..tx6, gk, ck, dtb, nx
   String _aiTargetCol = 'tx1'; // tx1..tx6, gk, ck
   static const String _kPrefTxColsMap = 'dnt_sdgv_tx_cols_map_v1';
@@ -3020,10 +3021,29 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     };
   }
 
+  /// Ép bỏ focus ô đang nhập và lưu bền trước khi chuyển tab hoặc đồng bộ vnEdu (chống mất điểm đang gõ).
+  Future<void> _commitPendingEditsBeforeAction() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (_activeEditRowIdx != null || _activeEditCol != null) {
+      if (mounted) {
+        setState(() {
+          _activeEditRowIdx = null;
+          _activeEditCol = null;
+        });
+      }
+    }
+    // Chờ 1 microtask để onChanged / onSubmitted của TextField đang mở kịp đẩy giá trị vào model
+    await Future<void>.delayed(Duration.zero);
+    if (_sheet != null) {
+      await _persistSheet();
+    }
+  }
+
   Future<void> _persistSheet() async {
     final s = _sheet;
     if (s == null) return;
     await _svc.saveSheet(s);
+    _sheetSyncVersion++;
     if (mounted) setState(() {});
   }
 
@@ -3246,6 +3266,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   // =========================================================================
   Future<void> _handleDownloadFromVnEdu() async {
     if (_syncing || _sheet == null) return;
+    await _commitPendingEditsBeforeAction();
     final okGate = await _confirmAndVerifyLock(
       isUpload: false,
       actionTitle: 'Tải điểm từ vnEdu về',
@@ -3375,6 +3396,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
   Future<void> _handleUploadToVnEdu() async {
     if (_syncing || _sheet == null) return;
+    await _commitPendingEditsBeforeAction();
     if (_sheet!.totalFilledCells == 0) {
       _toast('Sổ điểm hiện chưa có điểm hoặc nhận xét nào để đẩy lên.', isError: true);
       return;
@@ -7800,10 +7822,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     List<GradeStudentRow> updatedRows, {
     required String summaryMessage,
   }) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final s = _sheet;
     if (s == null) return;
+    // Cập nhật tại chỗ (in-place) giữ nguyên ScrollController & bộ lọc lớp/môn/học kỳ đang chọn
     s.rows = updatedRows;
     await _svc.saveSheet(s);
+    _sheetSyncVersion++;
     if (!mounted) return;
     setState(() {
       _sheet = s;
@@ -7815,14 +7840,34 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   Future<void> _restoreCalibratedUndoSheet(GradebookSheet restoredSheet) async {
-    await _svc.saveSheet(restoredSheet);
-    if (!mounted) return;
-    setState(() {
-      _sheet = restoredSheet;
-      if (_selectedSemester == 'HK1') _hk1Sheet = restoredSheet;
-      if (_selectedSemester == 'HK2') _hk2Sheet = restoredSheet;
-    });
-    _toast('Đã hoàn tác bảng điểm về trạng thái trước khi cân đối.');
+    FocusManager.instance.primaryFocus?.unfocus();
+    final current = _sheet;
+    if (current != null && current.storageKey == restoredSheet.storageKey) {
+      // Khôi phục tại chỗ 100% trạng thái trước khi đẩy mà không làm mất vị trí cuộn/bộ lọc
+      current.rows = restoredSheet.rows
+          .map((r) => GradeStudentRow.fromJson(r.toJson()))
+          .toList();
+      current.isCommentOnly = restoredSheet.isCommentOnly;
+      current.lastSyncedAt = restoredSheet.lastSyncedAt;
+      await _svc.saveSheet(current);
+      _sheetSyncVersion++;
+      if (!mounted) return;
+      setState(() {
+        _sheet = current;
+        if (_selectedSemester == 'HK1') _hk1Sheet = current;
+        if (_selectedSemester == 'HK2') _hk2Sheet = current;
+      });
+    } else {
+      await _svc.saveSheet(restoredSheet);
+      _sheetSyncVersion++;
+      if (!mounted) return;
+      setState(() {
+        _sheet = restoredSheet;
+        if (_selectedSemester == 'HK1') _hk1Sheet = restoredSheet;
+        if (_selectedSemester == 'HK2') _hk2Sheet = restoredSheet;
+      });
+    }
+    _toast('Đã hoàn tác 100% bảng điểm về trạng thái trước khi cân đối.');
   }
 
   Widget _buildSubTabSwitcher({
@@ -7839,8 +7884,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final active = _activeSubTab == index;
       return Expanded(
         child: InkWell(
-          onTap: () {
+          onTap: () async {
             if (_activeSubTab != index) {
+              await _commitPendingEditsBeforeAction();
+              if (!mounted) return;
               setState(() => _activeSubTab = index);
             }
           },
@@ -8098,26 +8145,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           cs: cs,
           isDark: isDark,
         ),
-        if (_activeSubTab == 1) ...[
-          _buildCalibrationSelectorBar(
-            cardBg: cardBg,
-            borderColor: borderColor,
-            isDark: isDark,
-          ),
-          Expanded(
-            child: SoDiemCalibrationTab(
-              sheet: _sheet,
-              hk1Sheet: _hk1Sheet,
-              selectedClass: _selectedClass,
-              selectedSubject: _selectedSubject,
-              selectedSemester: _selectedSemester,
-              availableSubjects: _displaySubjects,
-              onBridgeCall: widget.onBridgeCall,
-              onApplyCalibratedRows: _applyCalibratedRows,
-              onRestoreUndoSheet: _restoreCalibratedUndoSheet,
-            ),
-          ),
-        ] else ...[
+        Expanded(
+          child: IndexedStack(
+            index: _activeSubTab,
+            children: [
+              Column(
+                children: [
         // ── Khối điều khiển gọn đẹp 3 hàng ──
         Container(
           margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
@@ -9625,7 +9658,35 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
         ),
-        ],
+                ],
+              ),
+              Column(
+                children: [
+                  _buildCalibrationSelectorBar(
+                    cardBg: cardBg,
+                    borderColor: borderColor,
+                    isDark: isDark,
+                  ),
+                  Expanded(
+                    child: SoDiemCalibrationTab(
+                      sheet: _sheet,
+                      hk1Sheet: _hk1Sheet,
+                      selectedClass: _selectedClass,
+                      selectedSubject: _selectedSubject,
+                      selectedSemester: _selectedSemester,
+                      sheetVersion: _sheetSyncVersion,
+                      isActive: _activeSubTab == 1,
+                      availableSubjects: _displaySubjects,
+                      onBridgeCall: widget.onBridgeCall,
+                      onApplyCalibratedRows: _applyCalibratedRows,
+                      onRestoreUndoSheet: _restoreCalibratedUndoSheet,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

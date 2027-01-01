@@ -229,6 +229,7 @@ class GradebookSheet {
   String rubricFileBase64;
   String omrAnswerKey;
   int omrQuestionCount;
+  int revision;
 
   GradebookSheet({
     required this.className,
@@ -244,6 +245,7 @@ class GradebookSheet {
     this.rubricFileBase64 = '',
     this.omrAnswerKey = '',
     this.omrQuestionCount = 20,
+    this.revision = 0,
   }) : rows = rows ?? <GradeStudentRow>[];
 
   String get storageKey =>
@@ -269,6 +271,7 @@ class GradebookSheet {
         'rubricFileBase64': rubricFileBase64,
         'omrAnswerKey': omrAnswerKey,
         'omrQuestionCount': omrQuestionCount,
+        'revision': revision,
       };
 
   factory GradebookSheet.fromJson(Map<String, dynamic> m) {
@@ -834,6 +837,7 @@ class TeacherGradebookService {
   }
 
   Future<void> saveSheet(GradebookSheet sheet) async {
+    sheet.revision += 1;
     sheet.updatedAt = _nowLabel();
     final prefs = await SharedPreferences.getInstance();
     final key = '$_sheetsPrefix${sheet.storageKey}';

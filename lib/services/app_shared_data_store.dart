@@ -150,6 +150,115 @@ class AppSharedDataStore extends ChangeNotifier {
   int get kySoTotalPending => kySoGvbmPending + kySoGvcnReady + kySoBghPending;
   int get giaoAnTotalPending => giaoAnUnsignedGv + giaoAnPendingReview + giaoAnRejected + giaoAnDraft;
 
+  int _sessionEpoch = 0;
+  int get sessionEpoch => _sessionEpoch;
+  int bumpSessionEpoch() => ++_sessionEpoch;
+
+  /// Reset triệt để toàn bộ Singleton & RAM cache khi người dùng đổi tài khoản vnEdu mới.
+  Future<void> resetAllForAccountSwitch({bool notify = true}) async {
+    _sessionEpoch++;
+    _prefsLoaded = false;
+    _syncing = false;
+    _morningSyncing = false;
+    _lastSyncError = null;
+    _lastSyncAt = null;
+    _lastLightSyncAt = null;
+    _lastMorningSyncAt = null;
+    lastMorningSyncDate = '';
+
+    truongId = '';
+    detectedSchoolName = '';
+    namHoc = '';
+    _hocKy = 1;
+    _capHoc = 2;
+    _hocKyUserLocked = false;
+    _capHocUserLocked = false;
+    _namHocUserLocked = false;
+    _cachedYears.clear();
+    _tuTuan = 1;
+    _denTuan = 18;
+
+    userId = '';
+    gvId = '';
+    maGv = '';
+    detectedTeacherName = '';
+    ngaySinh = '';
+    gioiTinh = '';
+    danToc = '';
+    dienThoai = '';
+    email = '';
+    chucVu = '';
+    detectedDepartment = '';
+    trinhDo = '';
+    chuyenNganh = '';
+    diaChi = '';
+    ngachLuong = '';
+    bacLuong = '';
+    heSoLuong = '';
+
+    fullRoles = const [];
+    shortRoles = const [];
+    recommendedTier = '';
+    isAdmin = false;
+    isBgh = false;
+    isToTruong = false;
+    isGvcn = false;
+    isGvbm = false;
+    hoSoGv = const {};
+
+    lopCnList = const [];
+    activeHomeroomLopId = '';
+    activeHomeroomLopName = '';
+    homeroomStudents = const [];
+    lopMonDay = const [];
+    dsGvTbm = const [];
+    diemTruongList = const [];
+    gvbmAuditData = const {};
+    gvcnHomeroomData = const {};
+    bghDashboardData = const {};
+    cachedStudentTotal = 0;
+    cachedClassTotal = 0;
+    detectedTeachingClassCount = 0;
+
+    attendanceLopId = '';
+    attendanceLopName = '';
+    attendanceDateKey = '';
+    attendanceMonthLabel = '';
+    attendanceTotalStudents = 0;
+    attendanceAbsentToday = const [];
+    attendanceMonthAbsentByStudent = const {};
+    attendanceSyncedAt = null;
+
+    lessonsCount = 0;
+    unsignedSdbCount = 0;
+    kySoGvbmPending = 0;
+    kySoGvcnReady = 0;
+    kySoBghPending = 0;
+    giaoAnUnsignedGv = 0;
+    giaoAnPendingReview = 0;
+    giaoAnRejected = 0;
+    giaoAnDraft = 0;
+    soKetMissingCount = 0;
+    lbgMaxApprovedWeek = 0;
+    lbgMaxTcmWeek = 0;
+    lastOfflineSyncedAt = '';
+
+    customSchoolName = '';
+    customTeacherName = '';
+    customDepartment = '';
+    principalName = '';
+    departmentHeadName = '';
+    placeName = '';
+    governingBody = '';
+
+    for (final d in SharedDataDomain.values) {
+      _domainVersions[d] = (_domainVersions[d] ?? 0) + 1;
+    }
+    if (notify) {
+      notifyListeners();
+    }
+  }
+
   // Event bus phiên bản từng miền dữ liệu (tăng mỗi khi có tiện ích ghi/cập nhật)
   final Map<SharedDataDomain, int> _domainVersions = {};
   int domainVersion(SharedDataDomain domain) => _domainVersions[domain] ?? 0;

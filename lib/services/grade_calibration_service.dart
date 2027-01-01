@@ -601,9 +601,12 @@ class GradeCalibrationService {
   Future<void> saveUndoSnapshot(GradebookSheet sheet) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      // Deep-clone toàn bộ snapshot (rows, revision, updatedAt, rubric, OMR) để Undo khôi phục 100%
+      final snapshotMap = Map<String, dynamic>.from(sheet.toJson());
+      snapshotMap['rows'] = sheet.rows.map((r) => r.toJson()).toList();
       await prefs.setString(
         '$_kUndoPrefix${sheet.storageKey}',
-        jsonEncode(sheet.toJson()),
+        jsonEncode(snapshotMap),
       );
     } catch (_) {}
   }
@@ -1190,11 +1193,16 @@ class GradeCalibrationService {
     final lockedValues = <double>[];
 
     for (int c = 0; c < nTx; c++) {
-      final existing = GradeStudentRow.parseScore(row.tx[c]);
-      if (existing != null && config.lockExistingCells) {
-        values[c] = existing;
+      final rawCell = row.tx[c].trim();
+      final existing = GradeStudentRow.parseScore(rawCell);
+      if (config.lockExistingCells && rawCell.isNotEmpty) {
         locked[c] = true;
-        lockedValues.add(existing);
+        if (existing != null) {
+          values[c] = existing;
+          lockedValues.add(existing);
+        } else {
+          values[c] = -1.0;
+        }
       }
     }
     final existingGk = GradeStudentRow.parseScore(row.gk);
@@ -1345,6 +1353,7 @@ class GradeCalibrationService {
             newTx[c] = prop.proposedTx[c];
           }
         } else {
+          // Anchor Lock: tuyệt đối không ghi đè ô đã có điểm khi lockExistingCells = true
           final locked = config.lockExistingCells && !origEmpty;
           if (!locked && prop.proposedTx[c].trim().isNotEmpty) {
             newTx[c] = prop.proposedTx[c];

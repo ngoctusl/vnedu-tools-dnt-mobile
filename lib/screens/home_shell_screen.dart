@@ -2795,10 +2795,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         now.difference(_lastHeavyWifiSyncAt!) < const Duration(hours: 6)) {
       return;
     }
+    final reqEpoch = _accountSessionEpoch;
     Future<bool> stillAllowedOnWifi() async {
-      if (!mounted || !_settings.autoSyncAllOnWifi) return false;
+      if (!mounted || !_settings.autoSyncAllOnWifi || reqEpoch != _accountSessionEpoch) {
+        return false;
+      }
       final net = await BackgroundPermissionService.instance.getNetworkType();
-      return net == 'wifi';
+      return net == 'wifi' && reqEpoch == _accountSessionEpoch;
     }
 
     if (!await stillAllowedOnWifi()) return;
@@ -3071,12 +3074,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
   }
 
-  bool _boundAccountPromptOpen = false;
+  int _accountSessionEpoch = 0;
+  bool _isAccountDialogShowing = false;
+  bool _isSwitchingAccount = false;
+  String _accountSwitchStatus = '';
 
   /// Kiểm tra ID tài khoản vnEdu vừa đăng nhập so với tài khoản đã gắn trên máy.
   /// Nếu khác nhau -> hỏi người dùng 2 lựa chọn:
   /// 1) Đăng nhập lại tài khoản cũ (giữ nguyên dữ liệu hiện có)
-  /// 2) Dùng tài khoản mới & xóa toàn bộ dữ liệu cũ để tránh lẫn thông tin giữa 2 tài khoản
+  /// 2) Dùng tài khoản mới & xóa toàn bộ dữ liệu cũ (SharedPreferences + WebView + RAM Singleton)
   Future<bool> _verifyBoundAccountOrPrompt(Map<String, dynamic> roleRes) async {
     final newUserId = (roleRes['userId'] ??
             roleRes['uid'] ??
@@ -3114,11 +3120,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       return true;
     }
 
-    // Khác ID tài khoản đã gắn trên máy -> hiển thị hộp thoại 2 lựa chọn
-    if (_boundAccountPromptOpen || !mounted) {
+    // Chống mở chồng hộp thoại hoặc lặp vòng khi đang chuyển phiên
+    if (_isAccountDialogShowing || _isSwitchingAccount || !mounted) {
       return false;
     }
-    _boundAccountPromptOpen = true;
+    _isAccountDialogShowing = true;
     try {
       final oldLabel = savedName.isNotEmpty
           ? '$savedName (ID: $savedId)'
@@ -3190,46 +3196,152 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         },
       );
 
+      if (!mounted) return false;
+
       if (choice == 'new') {
-        await _vault.wipeAllUserDataForAccountSwitch();
-        await _vault.saveBoundIdentity(
-          userId: newUserId,
-          userName: newUserName,
-          username: newUsername,
-        );
+        // Bật Loading Overlay toàn màn hình ngay để chống Flash of Old Data
+        setState(() {
+          _isSwitchingAccount = true;
+          _accountSwitchStatus = 'Đang xóa dữ liệu tài khoản cũ & làm sạch WebView...';
+        });
+        try {
+          // Tăng epoch để hủy toàn bộ tác vụ bất đồng bộ đang chạy của tài khoản cũ
+          _accountSessionEpoch++;
+
+          // 1. Xóa sạch SharedPreferences + CookieManager + WebStorage + Cache WebView
+          await _vault.wipeAllUserDataForAccountSwitch(
+            webController: _bridge.pageController,
+            clearCookies: true,
+          );
+
+          // 2. Reset triệt để Singleton & RAM Cache trong AppSharedDataStore
+          await AppSharedDataStore.instance.resetAllForAccountSwitch();
+
+          // 3. Xóa bộ nhớ phiên của bridge & reset toàn bộ State trên RAM
+          try {
+            await _bridge.storage.setItems({'loginInfo': <String, dynamic>{}});
+          } catch (_) {}
+
+          await _vault.saveBoundIdentity(
+            userId: newUserId,
+            userName: newUserName,
+            username: newUsername,
+          );
+
+          if (mounted) {
+            setState(() {
+              _dashboardData = const OfflineDashboardData();
+              _detectedVnEduRoles = null;
+              _hasAutoSyncedThisSession = false;
+              _hasAutoDetectedRolesThisSession = false;
+              _accountSwitchStatus = 'Đang nạp phiên đăng nhập mới...';
+            });
+          }
+
+          // 4. Nạp lại trang SSO với xử lý fallback an toàn khi mất mạng (không để màn hình trắng)
+          bool online = true;
+          try {
+            online = await _checkVnEduReachable().timeout(
+              const Duration(seconds: 4),
+              onTimeout: () => false,
+            );
+          } catch (_) {
+            online = false;
+          }
+
+          if (online) {
+            try {
+              await _openSsoLogin(clearCookiesFirst: false).timeout(
+                const Duration(seconds: 8),
+                onTimeout: () {},
+              );
+            } catch (_) {}
+          } else if (mounted) {
+            setState(() {
+              _statusBanner = 'Mất kết nối mạng khi chuyển tài khoản. Chạm để thử lại khi có mạng.';
+            });
+          }
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  online
+                      ? 'Đã xóa sạch dữ liệu cũ & làm sạch WebView. Vui lòng đăng nhập lại tài khoản mới.'
+                      : 'Đã xóa sạch dữ liệu cũ. Thiết bị đang mất mạng — hãy kết nối lại để đăng nhập tài khoản mới.',
+                ),
+                duration: const Duration(seconds: 4),
+              ),
+            );
+          }
+          // Trả về false vì phiên WebView vừa được làm sạch hoàn toàn để đăng nhập mới tinh
+          return false;
+        } finally {
+          if (mounted) {
+            setState(() {
+              _isSwitchingAccount = false;
+              _accountSwitchStatus = '';
+            });
+          } else {
+            _isSwitchingAccount = false;
+          }
+        }
+      }
+
+      // Lựa chọn 1 (mặc định): Quay lại đăng nhập tài khoản cũ, giữ nguyên dữ liệu cũ
+      setState(() {
+        _isSwitchingAccount = true;
+        _accountSwitchStatus = 'Đang đăng xuất phiên mới để quay lại tài khoản cũ...';
+      });
+      try {
+        _accountSessionEpoch++;
+        bool online = true;
+        try {
+          online = await _checkVnEduReachable().timeout(
+            const Duration(seconds: 4),
+            onTimeout: () => false,
+          );
+        } catch (_) {
+          online = false;
+        }
+
+        if (online) {
+          await _openSsoLogin(clearCookiesFirst: true).timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {},
+          );
+        } else {
+          await CookieManager.instance().deleteAllCookies();
+          if (mounted) {
+            setState(() {
+              _statusBanner = 'Đã giữ nguyên dữ liệu cũ (chưa có mạng để mở trang đăng nhập).';
+            });
+          }
+        }
+
         if (mounted) {
-          setState(() {
-            _detectedVnEduRoles = null;
-            _hasAutoSyncedThisSession = false;
-            _hasAutoDetectedRolesThisSession = false;
-          });
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                'Đã xóa toàn bộ dữ liệu tài khoản cũ và chuyển sang tài khoản vnEdu mới.',
+                'Đã giữ nguyên dữ liệu cũ. Vui lòng đăng nhập lại bằng tài khoản cũ.',
               ),
               duration: Duration(seconds: 3),
             ),
           );
         }
-        return true;
+        return false;
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isSwitchingAccount = false;
+            _accountSwitchStatus = '';
+          });
+        } else {
+          _isSwitchingAccount = false;
+        }
       }
-
-      // Mặc định / chọn 1: Quay lại đăng nhập tài khoản cũ, giữ nguyên dữ liệu cũ
-      await _openSsoLogin(clearCookiesFirst: true);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Đã giữ nguyên dữ liệu cũ. Vui lòng đăng nhập lại bằng tài khoản cũ.',
-            ),
-            duration: Duration(seconds: 3),
-          ),
-        );
-      }
-      return false;
     } finally {
-      _boundAccountPromptOpen = false;
+      _isAccountDialogShowing = false;
     }
   }
 
@@ -3248,6 +3360,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     } else {
       _roleDetectRunning = true;
     }
+    final reqEpoch = _accountSessionEpoch;
     try {
       final res = await VnEduV2ApiService.detectVnEduRoles(
         _bridge.pageController,
@@ -3259,9 +3372,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           'error': 'Máy chủ vnEdu phản hồi chậm. Hãy chạm lại để thử nhanh.',
         },
       );
+      if (reqEpoch != _accountSessionEpoch) {
+        return {
+          'ok': false,
+          'error': 'Phiên tài khoản đã thay đổi, hủy kết quả đồng bộ cũ.',
+        };
+      }
       if (res['ok'] == true) {
         final allowProceed = await _verifyBoundAccountOrPrompt(res);
-        if (!allowProceed) {
+        if (!allowProceed || reqEpoch != _accountSessionEpoch) {
           return {
             'ok': false,
             'error': 'Đã hủy đồng bộ tài khoản mới để quay lại tài khoản cũ.',
@@ -3269,7 +3388,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         }
         _hasAutoDetectedRolesThisSession = true;
         AppSharedDataStore.instance.ingestRoleDetection(res);
-        _offlineCache.loadDashboardData().then((d) => AppSharedDataStore.instance.ingestOfflineDashboard(d)).catchError((_) {});
+        _offlineCache.loadDashboardData().then((d) { if (reqEpoch == _accountSessionEpoch) AppSharedDataStore.instance.ingestOfflineDashboard(d); }).catchError((_) {});
         if (mounted) {
           setState(() => _detectedVnEduRoles = res);
         } else {
@@ -3647,12 +3766,20 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       }
     }
 
+    final reqEpoch = _accountSessionEpoch;
     Future<Map<String, dynamic>> invokeOnce() async {
       final resp = await _bridge.handleRuntimeMessage(
         source: 'panel',
         message: {'action': action, 'payload': payload},
         onToast: _showToast,
       );
+      if (reqEpoch != _accountSessionEpoch) {
+        return {
+          'ok': false,
+          'staleSession': true,
+          'error': 'Phiên tài khoản đã thay đổi, hủy kết quả cũ.',
+        };
+      }
       if (resp is Map && resp['result'] is Map) {
         return Map<String, dynamic>.from(resp['result'] as Map);
       }
@@ -6655,7 +6782,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           SystemNavigator.pop();
         }
       },
-      child: Scaffold(
+      child: Stack(
+        children: [
+          Scaffold(
         appBar: AppBar(
           leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25 || _currentTab == 26 || _currentTab == 27)
               ? IconButton(
@@ -7480,6 +7609,51 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           isDark: isDark,
           totalAlerts: totalAlerts,
         ),
+      ),
+          if (_isSwitchingAccount)
+            Positioned.fill(
+              child: AbsorbPointer(
+                absorbing: true,
+                child: ColoredBox(
+                  color: (isDark ? const Color(0xFF0F172A) : Colors.black)
+                      .withValues(alpha: 0.78),
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 28),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 20,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CircularProgressIndicator(),
+                          const SizedBox(height: 14),
+                          Text(
+                            _accountSwitchStatus.isNotEmpty
+                                ? _accountSwitchStatus
+                                : 'Đang chuyển phiên tài khoản vnEdu...',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
