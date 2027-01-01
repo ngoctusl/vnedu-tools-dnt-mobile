@@ -221,7 +221,22 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   void didUpdateWidget(covariant KhdhLbgScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     final weeks = _availableWeeks;
+    final oldWeeks = oldWidget.data.lessons
+        .map((l) => l.weekKey)
+        .where((w) => w.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort((a, b) {
+        final na = int.tryParse(a.replaceAll(RegExp(r'\D'), '')) ?? 0;
+        final nb = int.tryParse(b.replaceAll(RegExp(r'\D'), '')) ?? 0;
+        return na.compareTo(nb);
+      });
+    final hadNewerWeekAdded = oldWeeks.isNotEmpty &&
+        weeks.isNotEmpty &&
+        _selectedWeek == oldWeeks.last &&
+        weeks.last != oldWeeks.last;
     if (_selectedWeek.isEmpty ||
+        hadNewerWeekAdded ||
         (_selectedWeek != 'ALL' && !weeks.contains(_selectedWeek))) {
       _syncDefaultWeek();
     }

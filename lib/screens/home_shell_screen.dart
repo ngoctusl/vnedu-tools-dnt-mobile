@@ -2155,7 +2155,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         await Future.wait([
           if (_dashboardData.lessons.isEmpty)
             safeStep(
-                {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 12),
+                {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': 'ALL'}, 12),
           safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 12),
           safeStep({
             'action': 'FETCH_SDB_SIGNED',
@@ -2167,7 +2167,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         unawaited(safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 25));
       } else if (scope == 'lbg') {
         await safeStep(
-            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 18);
+            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': 'ALL'}, 18);
         await safeStep({
           'action': 'FETCH_SDB_SIGNED',
           'options': {'backgroundAuto': true},
@@ -2426,7 +2426,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       }
       // Tầng 1 (Nhẹ & nhanh): Chạy song song 3 lệnh đọc LBG/TKB, SĐB chưa ký, Trạng thái duyệt LBG
       await Future.wait([
-        safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20),
+        safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': 'ALL'}, 20),
         safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
         safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25),
       ]);

@@ -3464,7 +3464,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 syncTasksFromKhdhBtn.disabled = true;
                 syncTasksFromKhdhBtn.textContent = '⏳ Đang tải...';
                 if (hasChromeRuntime) {
-                    chrome.runtime.sendMessage({ action: 'SYNC_UPGA_FROM_LBG', hocKy: '1' }, () => {
+                    chrome.runtime.sendMessage({ action: 'SYNC_UPGA_FROM_LBG', hocKy: 'ALL' }, () => {
                         syncTasksFromKhdhBtn.disabled = false;
                         syncTasksFromKhdhBtn.textContent = '🔄 Theo KHDH';
                         storageGet(['lbgKhdhData', 'schoolWeeks']).then(st => {

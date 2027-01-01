@@ -291,7 +291,7 @@ class OfflineDashboardData {
   const OfflineDashboardData({
     this.teacherName = '',
     this.schoolYear = '',
-    this.hocKy = '1',
+    this.hocKy = 'ALL',
     this.lbgUpdatedAt = '',
     this.alertsUpdatedAt = '',
     this.studentsUpdatedAt = '',
@@ -393,7 +393,7 @@ class OfflineCacheService {
     final lbg = data['lbgKhdhData'] is Map
         ? Map<String, dynamic>.from(data['lbgKhdhData'] as Map)
         : <String, dynamic>{};
-    final hocKy = (lbg['hocKy'] ?? '1').toString();
+    final hocKy = (lbg['hocKy'] ?? 'ALL').toString();
     final lbgUpdatedAt = (lbg['updatedAt'] ?? '').toString();
     final analysis = lbg['analysis'] is Map
         ? Map<String, dynamic>.from(lbg['analysis'] as Map)

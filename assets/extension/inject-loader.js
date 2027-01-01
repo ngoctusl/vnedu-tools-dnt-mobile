@@ -802,7 +802,7 @@
     let isFetchingLbgUpGa = false;
     let hasAutoSyncedLbgThisLoad = false;
 
-    async function fetchLbgAssignmentsFromVnEdu(info, hocKy = '1', forceOverwrite = false) {
+    async function fetchLbgAssignmentsFromVnEdu(info, hocKy = 'ALL', forceOverwrite = false) {
         if (isFetchingLbgUpGa) return { ok: false, error: 'Đang đồng bộ Lịch báo giảng...' };
         const storedCtx = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local)
             ? await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolClassesInfo'], resolve))
@@ -852,14 +852,17 @@
             return { ok: false, error: 'Thiếu bộ đọc Excel LBG.' };
         }
 
+        const rawHk = String(hocKy == null ? 'ALL' : hocKy).trim().toUpperCase();
+        const normalizedHocKy = (!rawHk || rawHk === '0' || rawHk === 'ALL') ? 'ALL' : rawHk;
+        const hkLabel = normalizedHocKy === 'ALL' ? 'Cả năm (HK1 + HK2)' : `HK${normalizedHocKy}`;
         isFetchingLbgUpGa = true;
-        saveMeta({ status: 'loading', hocKy: String(hocKy), gvId, year, message: `Đang tải LBG HK${hocKy}...`, updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }) });
+        saveMeta({ status: 'loading', hocKy: normalizedHocKy, gvId, year, message: `Đang tải LBG ${hkLabel}...`, updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }) });
 
         try {
             const origin = (window.location && window.location.origin && window.location.origin !== 'null')
                 ? window.location.origin
                 : 'https://vnedu.vn';
-            const hkList = String(hocKy) === 'ALL' ? ['1', '2'] : [String(hocKy || '1')];
+            const hkList = normalizedHocKy === 'ALL' ? ['1', '2'] : [normalizedHocKy];
             const mergedMap = new Map();
             let detectedToChuyenMon = '';
             let totalRawRows = 0;
@@ -890,7 +893,7 @@
 
                 const headText = new TextDecoder().decode(buf.slice(0, 300)).trim();
                 if (headText.startsWith('{') || headText.startsWith('[')) {
-                    lastFormat = 'JSON';
+                    if (!lastFormat) lastFormat = 'JSON';
                     jsonNotice = new TextDecoder().decode(buf).slice(0, 200);
                     continue;
                 }
@@ -924,7 +927,16 @@
                 if (rawPreview.length === 0 && Array.isArray(one.rawPreview)) {
                     rawPreview = one.rawPreview;
                 }
-                if (Array.isArray(one.lessons)) allLessons.push(...one.lessons);
+                if (Array.isArray(one.lessons)) {
+                    const seenKeys = new Set(allLessons.map(l => `${l.weekKey || ''}|${l.thuNum || ''}|${l.buoi || ''}|${l.tietTkb || ''}|${l.lop || ''}|${l.mon || ''}|${l.ppctRaw || ''}|${l.tenBai || ''}`));
+                    for (const l of one.lessons) {
+                        const lk = `${l.weekKey || ''}|${l.thuNum || ''}|${l.buoi || ''}|${l.tietTkb || ''}|${l.lop || ''}|${l.mon || ''}|${l.ppctRaw || ''}|${l.tenBai || ''}`;
+                        if (!seenKeys.has(lk)) {
+                            seenKeys.add(lk);
+                            allLessons.push(l);
+                        }
+                    }
+                }
                 if (one.toChuyenMon && !detectedToChuyenMon) detectedToChuyenMon = one.toChuyenMon;
                 (one.vneduRows || []).forEach(r => {
                     const key = `${r.mon.toLowerCase()}||${(r.phanMon || '').toLowerCase()}||${r.khoi}`;
@@ -1010,12 +1022,12 @@
                 const schoolRefForLbg = Array.isArray(cur.sdbSchoolData?.lessons) ? cur.sdbSchoolData.lessons : null;
                 const signedRefForLbg = Array.isArray(cur.sdbSignedData?.lessons) ? cur.sdbSignedData.lessons : null;
                 const khdhAnalysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
-                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2), schoolRefForLbg, signedRefForLbg)
+                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, normalizedHocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2), schoolRefForLbg, signedRefForLbg)
                     : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} };
 
                 await new Promise(resolve => safeStorageSet({
                     lbgKhdhData: {
-                        hocKy: String(hocKy),
+                        hocKy: normalizedHocKy,
                         updatedAt: nowStr,
                         format: lastFormat,
                         totalRawRows,
@@ -1026,7 +1038,7 @@
                     vneduConfig: nextConfig,
                     lbgSyncMeta: {
                         status: 'ok',
-                        hocKy: String(hocKy),
+                        hocKy: normalizedHocKy,
                         gvId,
                         year,
                         httpStatus: lastStatus,
@@ -1038,13 +1050,13 @@
                         modeUsed,
                         assignments: parsed.vneduRows,
                         rawPreview,
-                        message: `Đã tải LBG HK${hocKy} (${lastFormat}, ${totalRawRows} dòng gốc → ${parsed.vneduRows.length} dòng phân công)`,
+                        message: `Đã tải LBG ${hkLabel} (${lastFormat}, ${totalRawRows} dòng gốc → ${parsed.vneduRows.length} dòng phân công)`,
                         updatedAt: nowStr
                     }
                 }, resolve));
             }
-            console.log(`✅ [VnEdu Tools - DNT] LBG HK${hocKy}: ${totalRawRows} dòng gốc -> ${parsed.vneduRows.length} phân công (mode=${modeUsed}, +${addedCount})`);
-            return { ok: true, count: parsed.vneduRows.length, lessonCount: allLessons.length, totalRawRows, format: lastFormat, hocKy: String(hocKy), toChuyenMon: parsed.toChuyenMon };
+            console.log(`✅ [VnEdu Tools - DNT] LBG ${hkLabel}: ${totalRawRows} dòng gốc -> ${parsed.vneduRows.length} phân công (mode=${modeUsed}, +${addedCount})`);
+            return { ok: true, count: parsed.vneduRows.length, lessonCount: allLessons.length, totalRawRows, format: lastFormat, hocKy: normalizedHocKy, toChuyenMon: parsed.toChuyenMon };
         } catch (err) {
             if (!isExtContextAlive() || /Extension context invalidated/i.test(String(err?.message || ''))) return { ok: false, error: 'Tiện ích vừa được tải lại — hãy F5 trang vnEdu.' };
             console.warn('⚠️ [VnEdu Tools - DNT] Lỗi đồng bộ LBG -> Giáo án:', err);
@@ -5082,7 +5094,7 @@
             let khdhData = st.lbgKhdhData;
             if (!khdhData || !Array.isArray(khdhData.lessons) || khdhData.lessons.length === 0 || !khdhData.lessons.some(l => l.ngayFull)) {
                 await appendLog('🔄 Đang tải Lịch báo giảng (KHDH) để lấy đủ ngày/tiết/tên bài...');
-                const syncRes = await fetchLbgAssignmentsFromVnEdu(info, '1', false);
+                const syncRes = await fetchLbgAssignmentsFromVnEdu(info, 'ALL', false);
                 if (!syncRes || !syncRes.ok) throw new Error(syncRes?.error || 'Không tải được Lịch báo giảng.');
                 const st2 = await new Promise(resolve => safeStorageGet(['lbgKhdhData'], resolve));
                 khdhData = st2.lbgKhdhData;
@@ -6954,7 +6966,7 @@
             const info = latestLoginInfoFromPage;
             if (info && info.myToken) {
                 fetchSchoolWeeksFromVnEdu(info, true)
-                    .then(() => fetchLbgAssignmentsFromVnEdu(info, '1', false).catch(() => {}))
+                    .then(() => fetchLbgAssignmentsFromVnEdu(info, 'ALL', false).catch(() => {}))
                     .then(() => checkAndRunSilentAutoSign().catch(() => {}));
             }
         }
@@ -6996,7 +7008,7 @@
                 });
             }
             const lbgPromise = (!hasAutoSyncedLbgThisLoad && event.data.info.myToken && (event.data.info.giaoVienId || event.data.info.myUserId))
-                ? (hasAutoSyncedLbgThisLoad = true, fetchLbgAssignmentsFromVnEdu(event.data.info, '1', false))
+                ? (hasAutoSyncedLbgThisLoad = true, fetchLbgAssignmentsFromVnEdu(event.data.info, 'ALL', false))
                 : Promise.resolve();
             const clsPromise = (!hasAutoFetchedClassesThisLoad && event.data.info.myToken && event.data.info.myUserId)
                 ? (hasAutoFetchedClassesThisLoad = true, fetchAllClassesFromVnEdu(event.data.info))
@@ -9158,7 +9170,7 @@
             }
             if (request && request.action === 'SYNC_UPGA_FROM_LBG') {
                 (async () => {
-                    const result = await fetchLbgAssignmentsFromVnEdu(latestLoginInfoFromPage, request.hocKy || '1', true);
+                    const result = await fetchLbgAssignmentsFromVnEdu(latestLoginInfoFromPage, request.hocKy || 'ALL', true);
                     sendResponse(result);
                 })();
                 return true;
