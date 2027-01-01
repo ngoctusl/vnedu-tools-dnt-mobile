@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -21,6 +22,11 @@ import '../services/teacher_gradebook_service.dart';
 class GiaoAnAiGeneratorTab extends StatefulWidget {
   final List<Map<String, dynamic>> monHocs;
   final List<Map<String, dynamic>> khoiHocs;
+  final Future<String> Function({
+    required String mon,
+    required String khoi,
+    required String tiet,
+  })? onLookupPpct;
   final void Function({
     required String title,
     required String monName,
@@ -32,6 +38,7 @@ class GiaoAnAiGeneratorTab extends StatefulWidget {
     super.key,
     this.monHocs = const [],
     this.khoiHocs = const [],
+    this.onLookupPpct,
     this.onCreateVnEduWithFile,
   });
 
@@ -110,6 +117,9 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
   bool _showKeyText = false;
   bool _generating = false;
   bool _exporting = false;
+  bool _lookingUpPpct = false;
+  Timer? _ppctDebounce;
+  int _ppctSeq = 0;
   String? _statusMsg;
   String? _errorMsg;
   String? _lastDocxPath;
@@ -180,6 +190,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
 
   @override
   void dispose() {
+    _ppctDebounce?.cancel();
     _monCtrl.dispose();
     _khoiCtrl.dispose();
     _tietPpctCtrl.dispose();
@@ -189,6 +200,35 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
     _apiKeyCtrl.dispose();
     _resultCtrl.dispose();
     super.dispose();
+  }
+
+  void _schedulePpctLookup() {
+    _ppctDebounce?.cancel();
+    if (widget.onLookupPpct == null) return;
+    if (_tietPpctCtrl.text.trim().isEmpty || _monCtrl.text.trim().isEmpty) return;
+    _ppctDebounce = Timer(const Duration(milliseconds: 500), _runPpctLookup);
+  }
+
+  Future<void> _runPpctLookup() async {
+    if (widget.onLookupPpct == null) return;
+    final mon = _monCtrl.text.trim();
+    final khoi = _khoiCtrl.text.trim();
+    final tiet = _tietPpctCtrl.text.trim();
+    if (mon.isEmpty || tiet.isEmpty) return;
+    final seq = ++_ppctSeq;
+    if (mounted) setState(() => _lookingUpPpct = true);
+    try {
+      final tb = (await widget.onLookupPpct!(mon: mon, khoi: khoi, tiet: tiet)).trim();
+      if (!mounted || seq != _ppctSeq) return;
+      setState(() {
+        _lookingUpPpct = false;
+        if (tb.isNotEmpty) _tenBaiCtrl.text = tb;
+      });
+    } catch (_) {
+      if (mounted && seq == _ppctSeq) {
+        setState(() => _lookingUpPpct = false);
+      }
+    }
   }
 
   String _buildLessonPrompt({String extraInstruction = ''}) {
@@ -660,6 +700,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
+                        onChanged: (_) => _schedulePpctLookup(),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -672,6 +713,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
+                        onChanged: (_) => _schedulePpctLookup(),
                       ),
                     ),
                   ],
@@ -682,12 +724,32 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
                     Expanded(
                       child: TextField(
                         controller: _tietPpctCtrl,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Tiết PPCT',
                           hintText: 'VD: 15 hoặc 15-16',
-                          border: OutlineInputBorder(),
+                          border: const OutlineInputBorder(),
                           isDense: true,
+                          suffixIcon: widget.onLookupPpct == null
+                              ? null
+                              : (_lookingUpPpct
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(10),
+                                      child: SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      ),
+                                    )
+                                  : IconButton(
+                                      tooltip: 'Tra tên bài PPCT',
+                                      icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                                      onPressed: () {
+                                        _ppctDebounce?.cancel();
+                                        _runPpctLookup();
+                                      },
+                                    )),
                         ),
+                        onChanged: (_) => _schedulePpctLookup(),
                       ),
                     ),
                     const SizedBox(width: 8),

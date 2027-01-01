@@ -608,7 +608,29 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                           ))
                                       .toList(),
                                   onChanged: (v) {
-                                    if (v != null) lopCtrl.text = v;
+                                    if (v == null) return;
+                                    lopCtrl.text = v;
+                                    if (widget.onBridgeCall != null && ppctCtrl.text.trim().isNotEmpty) {
+                                      ppctDebounce?.cancel();
+                                      ppctDebounce = Timer(const Duration(milliseconds: 350), () async {
+                                        final tiet = ppctCtrl.text.trim();
+                                        if (tiet.isEmpty) return;
+                                        final seq = ++ppctLookupSeq;
+                                        if (ctx.mounted) setModalState(() => lookingUp = true);
+                                        final res = await widget.onBridgeCall!('MOBILE_LBG_LOOKUP_PPCT', {
+                                          'tuan': _weekNum(lesson.weekKey),
+                                          'lop': lopCtrl.text.trim(),
+                                          'mon': monCtrl.text.trim(),
+                                          'phanMon': lesson.phanMon,
+                                          'khoi': lesson.khoi,
+                                          'tiet': tiet,
+                                        });
+                                        if (!ctx.mounted || seq != ppctLookupSeq) return;
+                                        setModalState(() => lookingUp = false);
+                                        final tb = (res['tenBai'] ?? '').toString().trim();
+                                        if (res['ok'] == true && tb.isNotEmpty) tenBaiCtrl.text = tb;
+                                      });
+                                    }
                                   },
                                 )
                               : TextField(
@@ -639,7 +661,29 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                           ))
                                       .toList(),
                                   onChanged: (v) {
-                                    if (v != null) monCtrl.text = v;
+                                    if (v == null) return;
+                                    monCtrl.text = v;
+                                    if (widget.onBridgeCall != null && ppctCtrl.text.trim().isNotEmpty) {
+                                      ppctDebounce?.cancel();
+                                      ppctDebounce = Timer(const Duration(milliseconds: 350), () async {
+                                        final tiet = ppctCtrl.text.trim();
+                                        if (tiet.isEmpty) return;
+                                        final seq = ++ppctLookupSeq;
+                                        if (ctx.mounted) setModalState(() => lookingUp = true);
+                                        final res = await widget.onBridgeCall!('MOBILE_LBG_LOOKUP_PPCT', {
+                                          'tuan': _weekNum(lesson.weekKey),
+                                          'lop': lopCtrl.text.trim(),
+                                          'mon': monCtrl.text.trim(),
+                                          'phanMon': lesson.phanMon,
+                                          'khoi': lesson.khoi,
+                                          'tiet': tiet,
+                                        });
+                                        if (!ctx.mounted || seq != ppctLookupSeq) return;
+                                        setModalState(() => lookingUp = false);
+                                        final tb = (res['tenBai'] ?? '').toString().trim();
+                                        if (res['ok'] == true && tb.isNotEmpty) tenBaiCtrl.text = tb;
+                                      });
+                                    }
                                   },
                                 )
                               : TextField(

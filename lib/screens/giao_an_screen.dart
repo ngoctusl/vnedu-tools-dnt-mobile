@@ -1460,6 +1460,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         .where((e) => e.isNotEmpty)
         .toSet();
     bool fetchingPpct = false;
+    Timer? ppctDebounce;
+    int ppctSeq = 0;
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -1475,7 +1477,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
 
             Future<void> autoFetchPpct() async {
               if (fromTimeCtrl.text.trim().isEmpty) return;
-              setModalState(() => fetchingPpct = true);
+              final seq = ++ppctSeq;
+              if (ctx.mounted) setModalState(() => fetchingPpct = true);
               final res = await widget.onBridgeCall('MOBILE_GADT_GET_PPCT', {
                 'khoi_id': selectedKhoi,
                 'mon_hoc_id': selectedMon,
@@ -1487,6 +1490,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     ? fromTimeCtrl.text.trim()
                     : toTimeCtrl.text.trim(),
               });
+              if (!ctx.mounted || seq != ppctSeq) return;
               setModalState(() {
                 fetchingPpct = false;
                 final txt = (res['lectureContent'] ?? '').toString().trim();
@@ -1494,6 +1498,12 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                   lectureCtrl.text = txt;
                 }
               });
+            }
+
+            void scheduleAutoFetchPpct() {
+              ppctDebounce?.cancel();
+              if (fromTimeCtrl.text.trim().isEmpty) return;
+              ppctDebounce = Timer(const Duration(milliseconds: 450), autoFetchPpct);
             }
 
             return Padding(
@@ -1562,6 +1572,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                                 selectedKhoi = v;
                                 selectedLopIds.clear();
                               });
+                              scheduleAutoFetchPpct();
                             },
                           ),
                         ),
@@ -1587,7 +1598,9 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                                     ))
                                 .toList(),
                             onChanged: (v) {
-                              if (v != null) setModalState(() => selectedMon = v);
+                              if (v == null) return;
+                              setModalState(() => selectedMon = v);
+                              scheduleAutoFetchPpct();
                             },
                           ),
                         ),
@@ -1655,6 +1668,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                               border: OutlineInputBorder(),
                               isDense: true,
                             ),
+                            onChanged: (_) => scheduleAutoFetchPpct(),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -1667,6 +1681,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                               border: OutlineInputBorder(),
                               isDense: true,
                             ),
+                            onChanged: (_) => scheduleAutoFetchPpct(),
                           ),
                         ),
                       ],
@@ -1738,6 +1753,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       },
     );
 
+    ppctDebounce?.cancel();
     if (saved != true) return;
     setState(() => _busyAction = true);
     try {
@@ -3964,6 +3980,51 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                           ? GiaoAnAiGeneratorTab(
                               monHocs: _monHocs,
                               khoiHocs: _khoiHocs,
+                              onLookupPpct: ({required String mon, required String khoi, required String tiet}) async {
+                                final cleanKhoi = khoi.replaceAll(RegExp(r'\D'), '');
+                                final monLower = mon.trim().toLowerCase();
+                                String monId = '';
+                                for (final m in _monHocs) {
+                                  final name = (m['mon_hoc'] ?? '').toString().trim().toLowerCase();
+                                  if (name.isNotEmpty && (name == monLower || name.contains(monLower) || monLower.contains(name))) {
+                                    monId = (m['id'] ?? '').toString();
+                                    break;
+                                  }
+                                }
+                                final parts = tiet.split(RegExp(r'[-–,]')).map((s) => s.replaceAll(RegExp(r'\D'), '')).where((s) => s.isNotEmpty).toList();
+                                final fromT = parts.isNotEmpty ? parts.first : '';
+                                final toT = parts.length > 1 ? parts.last : fromT;
+                                if (fromT.isEmpty) return '';
+                                if (monId.isNotEmpty && cleanKhoi.isNotEmpty) {
+                                  final lops = _lopHocs
+                                      .where((l) => (l['lop_hoc'] ?? '').toString().startsWith(cleanKhoi))
+                                      .map((l) => (l['id'] ?? '').toString())
+                                      .where((s) => s.isNotEmpty)
+                                      .toList();
+                                  final res = await widget.onBridgeCall('MOBILE_GADT_GET_PPCT', {
+                                    'khoi_id': cleanKhoi,
+                                    'mon_hoc_id': monId,
+                                    'lop_hoc_ids': lops,
+                                    'from_time': fromT,
+                                    'to_time': toT,
+                                  });
+                                  final txt = (res['lectureContent'] ?? '').toString().trim();
+                                  if (txt.isNotEmpty) return txt;
+                                }
+                                final lopGuess = _lopHocs
+                                    .map((l) => (l['lop_hoc'] ?? '').toString())
+                                    .firstWhere(
+                                      (name) => cleanKhoi.isNotEmpty && name.startsWith(cleanKhoi),
+                                      orElse: () => '',
+                                    );
+                                final res2 = await widget.onBridgeCall('MOBILE_LBG_LOOKUP_PPCT', {
+                                  'lop': lopGuess,
+                                  'mon': mon.trim(),
+                                  'khoi': cleanKhoi,
+                                  'tiet': fromT,
+                                });
+                                return (res2['tenBai'] ?? '').toString().trim();
+                              },
                               onCreateVnEduWithFile: ({
                                 required String title,
                                 required String monName,
