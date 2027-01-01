@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show CookieManager, InAppWebViewController, WebStorageManager;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account_model.dart';
 
