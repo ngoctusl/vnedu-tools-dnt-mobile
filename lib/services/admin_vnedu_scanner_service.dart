@@ -3,13 +3,17 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Công cụ Admin (100% chỉ-đọc, quét đệ quy đa tầng tới tận cùng + tự lưu cộng dồn):
-/// - Xuất trọn vẹn cây `window.start_menu_data` (độ sâu 10, không cắt menu con) và trích xuất toàn bộ
-///   `open_class` (`app.*`, `MyDesktop.*`, `Module.*`) + `role_name` / `role_type`.
-/// - Giải mã đường dẫn JS thực qua `Ext.Loader.getPath(...)` và tự bóc tách thẻ `<script src>` /
-///   chunk JS tương đối bên trong HTML trả về của các phân hệ (`?call=app.*.main`, `*.view.*`, `*.js.*`).
-/// - Chạy vòng lặp BFS tới khi hết nhánh mới (tối đa 10 tầng / 600 file), tự gộp cộng dồn vào
-///   `vnedu_admin_api_catalog.json`, tuyệt đối chỉ GET đọc mã nguồn tĩnh/view và ẩn token/cookie.
+/// Công cụ Admin v7 (100% chỉ-đọc, chống lỗi CSRF 0, quét đệ quy đa tầng + đọc sâu iframe/ExtJS Store/Live XHR):
+/// - Tự thu thập live CSRF token (`my_token`, `vnedu_csrf_token`, `Ext.Ajax.extraParams`/`defaultHeaders`,
+///   `<meta>`, `<input>`) chỉ dùng trong RAM cho GET chỉ-đọc (tuyệt đối không lưu ra JSON).
+/// - Định tuyến mọi request `?call=` qua `Ext.Ajax.request` (kích hoạt hook `beforerequest` gốc của vnEdu v5)
+///   kèm fallback `fetch` có `my_token` + header chống CSRF, phát hiện và đếm chính xác `csrfErrorCount`.
+/// - Đệ quy đa tầng toàn bộ `iframe` cùng origin (tới độ sâu 4), quét toàn bộ `Ext.data.StoreManager`,
+///   `Ext.ComponentQuery` (`treepanel`, `gridpanel`, `panel`, `combobox`, `window`) để trích xuất
+///   `proxy.url` / `proxy.api` (`read`/`create`/`update`/`destroy`), cộng thêm `performance` XHR/fetch live.
+/// - Mở rộng hàng đợi lên 4.000 file / 12 tầng BFS, ưu tiên toàn bộ `open_class` (`app.kyso.main`,
+///   `app.sodaubai.main`, `app.sochunhiem.main`, `app.daythay.main`, `app.core.phprbac.*`, ...) ở Wave 1.
+/// - Cộng dồn kết quả vào `vnedu_admin_api_catalog.json` qua nhiều lần quét / nhiều tài khoản.
 class AdminVnEduScannerService {
   AdminVnEduScannerService._();
 
@@ -25,11 +29,12 @@ return (async function () {
   const WRITE_RE = /(save|add|create|insert|edit|update|delete|del_|remove|rm_|approve|reject|sign|ky_so|send|submit|import|upload|reset|copy|move|lock|unlock|transfer|ket_chuyen|sync|post_|set_|write|put_|patch_|xoa|them|sua|luu|gui_|duyet)/i;
   const READ_RE = /(get|list|load|fetch|search|find|view|tree|info|detail|report|thong_ke|thongke|stat|check|export|print|download|preview|read|count|menu|role|perm|quyen|auth|config|init|ds_|danh_sach|tra_cuu|lay_)/i;
   const SENSITIVE_KEY_RE = /(token|pass|cookie|secret|session_id|phpsessid|totp|otp_code|private_key|signature)/i;
+  const PRIORITY_HINT_RE = /(kyso|ho_?so|giao_?an|so_?sach|thu_?muc|Permission|Rbac|phprbac|Quyen|Role|So_?Diem|So_?Dau_?Bai|sodaubai|Diem_?Danh|diemdanh|Hoc_?Sinh|Giao_?Vien|Tkb|Lich|Hoc_?Ba|hocba|Day_?Thay|daythay|So_?Chu_?Nhiem|sochunhiem|Phan_?Cong|Gadt|Admin|Config|Khoa|Nhan_?Su)/i;
 
   function safeRedact(str) {
     return String(str || '')
-      .replace(/(my_token|token|access_token|password|passwd|secret|cookie|session_id|phpsessid)=([^&\s"']+)/gi, '$1=[REDACTED]')
-      .replace(/("?(?:my_token|token|password|passwd|secret|cookie|session_id)"?\s*:\s*)"[^"]+"/gi, '$1"[REDACTED]"');
+      .replace(/(my_token|csrf_token|vnedu_csrf_token|_token|token|access_token|password|passwd|secret|cookie|session_id|phpsessid)=([^&\s"']+)/gi, '$1=[REDACTED]')
+      .replace(/("?(?:my_token|csrf_token|vnedu_csrf_token|_token|token|password|passwd|secret|cookie|session_id)"?\s*:\s*)"[^"]+"/gi, '$1"[REDACTED]"');
   }
 
   function classifyEndpoint(ep) {
@@ -40,7 +45,7 @@ return (async function () {
   }
 
   function moduleOf(ep) {
-    const m = /^(app|edu|core|exam|vnedu|mam_non|sms|fostering|news|album|ebooks)\.([a-zA-Z0-9_]+)(?:\.([a-zA-Z0-9_]+))?/.exec(ep);
+    const m = /^(app|edu|core|exam|vnedu|mam_non|sms|phpviet_truong|fostering|news|album|ebooks)\.([a-zA-Z0-9_]+)(?:\.([a-zA-Z0-9_]+))?/.exec(ep);
     if (m) {
       if (m[1] === 'app') return m[3] ? `app.${m[2]}.${m[3]}` : `app.${m[2]}`;
       return `${m[1]}.${m[2]}`;
@@ -78,41 +83,144 @@ return (async function () {
     return undefined;
   }
 
-  // 1. Collect all accessible same-origin windows (top + iframes)
-  const wins = [window];
-  try {
-    for (let i = 0; i < window.frames.length; i++) {
-      try {
-        const fw = window.frames[i];
-        if (fw && fw.location && fw.location.origin === origin) {
-          wins.push(fw);
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
+  function getCookieFromDoc(doc, name) {
+    try {
+      const raw = String((doc && doc.cookie) || '');
+      if (!raw) return '';
+      const parts = raw.split(';');
+      for (const p of parts) {
+        const idx = p.indexOf('=');
+        if (idx <= 0) continue;
+        const k = p.slice(0, idx).trim();
+        if (k === name) return decodeURIComponent(p.slice(idx + 1).trim());
+      }
+    } catch (_) {}
+    return '';
+  }
 
-  // 2. Harvest session & role/permission globals (keys + safe values, no tokens)
+  // 1. Recursively collect all accessible same-origin windows (top + nested iframes up to depth 4)
+  const wins = [];
+  const winSeen = new Set();
+  function collectWindows(w, depth) {
+    if (!w || depth > 4 || winSeen.has(w)) return;
+    try {
+      if (!w.location || w.location.origin !== origin) return;
+    } catch (_) {
+      return;
+    }
+    winSeen.add(w);
+    wins.push(w);
+    try {
+      for (let i = 0; i < w.frames.length; i++) {
+        try { collectWindows(w.frames[i], depth + 1); } catch (_) {}
+      }
+    } catch (_) {}
+    try {
+      const iframes = w.document ? w.document.querySelectorAll('iframe') : [];
+      for (const fr of iframes) {
+        try {
+          if (fr.contentWindow) collectWindows(fr.contentWindow, depth + 1);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  collectWindows(window, 0);
+
+  // 2. Harvest session, nam_hoc & in-memory CSRF token (NEVER written to output)
   const sessionInfo = {
     origin,
     href: safeRedact(href),
     title: document.title || '',
     appNamHoc: null,
+    iframesCount: Math.max(0, wins.length - 1),
     userGlobals: {},
     storageKeys: { local: [], session: [] },
   };
 
   let namHoc = '';
   try {
-    const mh = /[?&]app_nam_hoc=([^&#]+)/.exec(href);
+    const mh = /[?&](?:app_nam_hoc|nam_hoc)=([^&#]+)/.exec(href);
     if (mh) namHoc = decodeURIComponent(mh[1]);
   } catch (_) {}
-  if (!namHoc && typeof window.phpviet_nam_hoc !== 'undefined') {
-    namHoc = String(window.phpviet_nam_hoc || '');
+  if (!namHoc && typeof window.app_nam_hoc !== 'undefined') namHoc = String(window.app_nam_hoc || '');
+  if (!namHoc && typeof window.phpviet_nam_hoc !== 'undefined') namHoc = String(window.phpviet_nam_hoc || '');
+  if (!namHoc && typeof window.edu_default_nam_hoc !== 'undefined') namHoc = String(window.edu_default_nam_hoc || '');
+  if (!namHoc && window.Ext && window.Ext.Ajax && window.Ext.Ajax.extraParams && window.Ext.Ajax.extraParams.app_nam_hoc) {
+    namHoc = String(window.Ext.Ajax.extraParams.app_nam_hoc || '');
   }
-  if (!namHoc && typeof window.edu_default_nam_hoc !== 'undefined') {
-    namHoc = String(window.edu_default_nam_hoc || '');
-  }
+  namHoc = namHoc.trim();
   sessionInfo.appNamHoc = namHoc || null;
+
+  // Harvest live CSRF token across all windows (RAM only)
+  const csrfTokens = { my_token: '', headerToken: '', source: '' };
+  const extraTokenParams = {};
+  const ajaxHeaders = { 'X-Requested-With': 'XMLHttpRequest' };
+
+  function harvestCsrfFromWindow(w) {
+    try {
+      const sp = new URLSearchParams((w.location && w.location.search) || '');
+      const candidates = [
+        ['window.__autoMyToken', w.__autoMyToken],
+        ['window.my_token', w.my_token],
+        ['window.phpviet_token', w.phpviet_token],
+        ['window.csrf_token', w.csrf_token],
+        ['window.__csrf_token', w.__csrf_token],
+        ['window._token', w._token],
+        ['url.my_token', sp.get('my_token')],
+        ['cookie.vnedu_csrf_token', getCookieFromDoc(w.document, 'vnedu_csrf_token')],
+        ['cookie.csrf_token', getCookieFromDoc(w.document, 'csrf_token')],
+        ['cookie.XSRF-TOKEN', getCookieFromDoc(w.document, 'XSRF-TOKEN')],
+      ];
+      if (w.Ext && w.Ext.Ajax) {
+        const ep = w.Ext.Ajax.extraParams || {};
+        for (const [pk, pv] of Object.entries(ep)) {
+          if (/(csrf|token)/i.test(pk) && (typeof pv === 'string' || typeof pv === 'number')) {
+            const sv = String(pv).trim();
+            if (sv) {
+              extraTokenParams[pk] = sv;
+              candidates.push([`Ext.Ajax.extraParams.${pk}`, sv]);
+            }
+          }
+        }
+        const dh = w.Ext.Ajax.defaultHeaders || {};
+        for (const [hk, hv] of Object.entries(dh)) {
+          if (typeof hv === 'string' && hv.length > 0 && hv.length < 256) {
+            ajaxHeaders[hk] = hv;
+            if (/(csrf|xsrf|token)/i.test(hk) && !csrfTokens.headerToken) {
+              csrfTokens.headerToken = hv;
+            }
+          }
+        }
+      }
+      if (w.document && w.document.querySelector) {
+        const metaCsrf = w.document.querySelector('meta[name*="csrf" i], meta[name*="token" i]');
+        if (metaCsrf && metaCsrf.getAttribute('content')) {
+          const mv = metaCsrf.getAttribute('content').trim();
+          if (mv) {
+            candidates.push(['meta.csrf', mv]);
+            if (!csrfTokens.headerToken) csrfTokens.headerToken = mv;
+          }
+        }
+        const inpCsrf = w.document.querySelector('input[name="my_token"], input[name*="csrf" i], input[name="_token"]');
+        if (inpCsrf && inpCsrf.value) {
+          candidates.push(['input.csrf', String(inpCsrf.value).trim()]);
+        }
+      }
+      for (const [src, val] of candidates) {
+        const s = String(val || '').trim();
+        if (s && s.length >= 6 && s.length <= 256 && !csrfTokens.my_token) {
+          csrfTokens.my_token = s;
+          csrfTokens.source = src;
+        }
+      }
+    } catch (_) {}
+  }
+  for (const w of wins) harvestCsrfFromWindow(w);
+  if (csrfTokens.headerToken && !ajaxHeaders['X-CSRF-Token']) {
+    ajaxHeaders['X-CSRF-Token'] = csrfTokens.headerToken;
+  } else if (csrfTokens.my_token && !ajaxHeaders['X-CSRF-Token']) {
+    ajaxHeaders['X-CSRF-Token'] = csrfTokens.my_token;
+  }
 
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -143,7 +251,6 @@ return (async function () {
   }
 
   // 2b. Dump window.start_menu_data in FULL (depth 10) & flatten every menu node's open_class + role_name
-  let startMenuTree = [];
   const flatMenuCatalog = [];
   const openClasses = new Set();
 
@@ -182,64 +289,105 @@ return (async function () {
     }
   }
 
-  try {
-    if (typeof window.start_menu_data !== 'undefined' && window.start_menu_data) {
-      startMenuTree = sanitizeObj(window.start_menu_data, 10, 300);
-      walkStartMenu(window.start_menu_data, '');
-    }
-  } catch (_) {}
+  for (const w of wins) {
+    try {
+      if (typeof w.start_menu_data !== 'undefined' && w.start_menu_data) {
+        walkStartMenu(w.start_menu_data, '');
+        break;
+      }
+    } catch (_) {}
+  }
 
-  // 2c. Inspect ExtJS Loader paths, ClassManager & StoreManager (read-only)
+  // 2c. Deep ExtJS Loader, ClassManager, StoreManager & Live Component Proxy inspection across ALL windows
   const extDesktopClasses = [];
+  const extDesktopClassSet = new Set();
   const extRbacStores = [];
+  const extStoreSeen = new Set();
   let extLoaderPaths = {};
+  let extLoaderPathsTotal = 0;
+
   try {
     if (window.Ext && window.Ext.Loader && window.Ext.Loader.config && window.Ext.Loader.config.paths) {
-      extLoaderPaths = sanitizeObj(window.Ext.Loader.config.paths, 2, 50) || {};
+      extLoaderPaths = sanitizeObj(window.Ext.Loader.config.paths, 2, 60) || {};
     }
   } catch (_) {}
 
   function resolveExtClassPath(clsName) {
     if (!clsName) return '';
-    try {
-      if (window.Ext && window.Ext.Loader && typeof window.Ext.Loader.getPath === 'function') {
-        const p = window.Ext.Loader.getPath(clsName);
-        if (p && /\.js(\?|$)/i.test(p)) return String(p);
-      }
-    } catch (_) {}
+    for (const w of wins) {
+      try {
+        if (w.Ext && w.Ext.Loader && typeof w.Ext.Loader.getPath === 'function') {
+          const p = w.Ext.Loader.getPath(clsName);
+          if (p && /\.js(\?|$)/i.test(p)) return String(p);
+        }
+      } catch (_) {}
+    }
     return '';
   }
 
-  try {
-    if (window.Ext && window.Ext.ClassManager && window.Ext.ClassManager.classes) {
-      const clsNames = Object.keys(window.Ext.ClassManager.classes);
-      for (const cn of clsNames) {
-        if (/^(MyDesktop|Module|App\.|VnEdu|Edu\.|Rbac)/i.test(cn)) {
-          extDesktopClasses.push(cn);
+  function recordLiveStore(st, ownerLabel) {
+    if (!st) return;
+    try {
+      const sid = String(st.storeId || st.id || ownerLabel || '');
+      const proxy = st.proxy || (typeof st.getProxy === 'function' ? st.getProxy() : null);
+      const urls = [];
+      if (proxy) {
+        if (typeof proxy.url === 'string' && proxy.url) urls.push(proxy.url);
+        if (proxy.api && typeof proxy.api === 'object') {
+          for (const [ak, av] of Object.entries(proxy.api)) {
+            if (typeof av === 'string' && av) urls.push(`${ak}:${av}`);
+          }
         }
       }
-    }
-  } catch (_) {}
-  try {
-    if (window.Ext && window.Ext.data && window.Ext.data.StoreManager && window.Ext.data.StoreManager.items) {
-      for (const st of window.Ext.data.StoreManager.items.slice(0, 100)) {
-        try {
-          const sid = String(st.storeId || st.id || '');
-          const proxyUrl = st.proxy && (st.proxy.url || (st.proxy.api && JSON.stringify(st.proxy.api))) || '';
-          const count = typeof st.getCount === 'function' ? st.getCount() : 0;
-          if (proxyUrl || /(role|perm|quyen|rbac|menu|user|module)/i.test(sid)) {
-            extRbacStores.push({
-              storeId: sid.slice(0, 100),
-              proxyUrl: safeRedact(String(proxyUrl)).slice(0, 200),
-              count,
-            });
-          }
-        } catch (_) {}
+      const proxyUrl = urls.join(' | ');
+      const epKeys = (proxy && proxy.extraParams && typeof proxy.extraParams === 'object')
+        ? Object.keys(proxy.extraParams).filter((k) => !SENSITIVE_KEY_RE.test(k)).slice(0, 20)
+        : [];
+      const count = typeof st.getCount === 'function' ? st.getCount() : 0;
+      const dedupeKey = `${sid}|${proxyUrl}`;
+      if ((proxyUrl || /(role|perm|quyen|rbac|menu|user|module|kyso|hoso|tree|folder|file)/i.test(sid)) && !extStoreSeen.has(dedupeKey)) {
+        extStoreSeen.add(dedupeKey);
+        extRbacStores.push({
+          storeId: sid.slice(0, 120),
+          proxyUrl: safeRedact(proxyUrl).slice(0, 320),
+          extraParamKeys: epKeys,
+          count,
+        });
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
-  // 3. Harvest menu & module tree (DOM + ExtJS)
+  for (const w of wins) {
+    try {
+      if (w.Ext && w.Ext.ClassManager && w.Ext.ClassManager.classes) {
+        const clsNames = Object.keys(w.Ext.ClassManager.classes);
+        for (const cn of clsNames) {
+          if (/^(MyDesktop|Module|App\.|VnEdu|Edu\.|Rbac|KySo)/i.test(cn) && !extDesktopClassSet.has(cn)) {
+            extDesktopClassSet.add(cn);
+            extDesktopClasses.push(cn);
+          }
+        }
+      }
+    } catch (_) {}
+    try {
+      if (w.Ext && w.Ext.data && w.Ext.data.StoreManager && w.Ext.data.StoreManager.items) {
+        for (const st of w.Ext.data.StoreManager.items) {
+          recordLiveStore(st, 'StoreManager');
+        }
+      }
+    } catch (_) {}
+    try {
+      if (w.Ext && w.Ext.ComponentQuery && typeof w.Ext.ComponentQuery.query === 'function') {
+        const dataComps = w.Ext.ComponentQuery.query('treepanel, gridpanel, panel, dataview, combobox, window');
+        for (const c of dataComps.slice(0, 400)) {
+          const st = c.store || (typeof c.getStore === 'function' ? c.getStore() : null);
+          if (st) recordLiveStore(st, `${c.xtype || 'comp'}:${c.title || c.itemId || c.id || ''}`);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3. Harvest menu & module tree (DOM + ExtJS across all windows)
   const menuItems = [];
   const menuSeen = new Set();
   function pushMenu(item) {
@@ -291,7 +439,7 @@ return (async function () {
             const act = (c.initialConfig && (c.initialConfig.app || c.initialConfig.url || c.initialConfig.call || c.initialConfig.action || c.initialConfig.itemId)) || c.itemId || '';
             if (txt || act) {
               pushMenu({
-                source: 'extjs',
+                source: w === window ? 'extjs' : 'extjs-iframe',
                 group: c.xtype || '',
                 title: String(txt),
                 target: String(act),
@@ -305,36 +453,20 @@ return (async function () {
     } catch (_) {}
   }
 
-  // 4. Exhaustive Multi-Wave BFS Queue (strict GET only, auto-stops when 0 new JS/view URLs remain)
-  const MAX_FILES = 2200;
-  const ajaxHeaders = { 'X-Requested-With': 'XMLHttpRequest' };
-  let csrfQuerySuffix = '';
-  try {
-    if (window.Ext && window.Ext.Ajax) {
-      const dh = window.Ext.Ajax.defaultHeaders || {};
-      for (const [hk, hv] of Object.entries(dh)) {
-        if (typeof hv === 'string' && hv.length > 0 && hv.length < 256) ajaxHeaders[hk] = hv;
-      }
-      const ep = window.Ext.Ajax.extraParams || {};
-      for (const [pk, pv] of Object.entries(ep)) {
-        if (/(csrf|token)/i.test(pk) && (typeof pv === 'string' || typeof pv === 'number')) {
-          csrfQuerySuffix += `&${encodeURIComponent(pk)}=${encodeURIComponent(String(pv))}`;
-        }
-      }
-    }
-    const metaCsrf = document.querySelector && document.querySelector('meta[name*="csrf" i]');
-    if (metaCsrf && metaCsrf.getAttribute('content')) {
-      ajaxHeaders['X-CSRF-Token'] = metaCsrf.getAttribute('content');
-    }
-  } catch (_) {}
-  const MAX_WAVES = 10;
+  // 4. Exhaustive Multi-Wave BFS Queue (strict GET only, zero-CSRF Ext.Ajax + fetch fallback)
+  const MAX_FILES = 4000;
+  const MAX_WAVES = 12;
   const visitedUrls = new Set();
   const queuedUrls = new Set();
   let nextWavePriority = [];
   let nextWaveNormal = [];
   const inlineChunks = [];
   const fetchSamples = [];
+  const appErrorSamples = [];
   const _linkResolver = typeof document !== 'undefined' ? document.createElement('a') : null;
+
+  const openClassLowerSet = new Set();
+  for (const oc of openClasses) openClassLowerSet.add(oc.toLowerCase());
 
   function normalizeSameOriginUrl(rawUrl, baseUrl) {
     if (!rawUrl) return '';
@@ -383,8 +515,9 @@ return (async function () {
     if (callM) {
       const ep = callM[1];
       if (WRITE_RE.test(ep)) return false;
+      if (openClassLowerSet.has(ep.toLowerCase())) return true;
       if (/\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(ep) ||
-          /^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?\.(?:main|main_site|main_gv|index|album_anh|suc_khoe|nhac_thuoc|connect_module|thongkenhansu|teacher|kqht)$/.test(ep)) {
+          /^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){0,3}\.(?:main|main_site|main_gv|index|init|view|tree|list|dashboard|panel|grid|form|window|store|controller|model|home|start|menu|chon_mau|album_anh|suc_khoe|nhac_thuoc|connect_module|thongkenhansu|teacher|kqht)$/.test(ep)) {
         return true;
       }
     }
@@ -400,55 +533,107 @@ return (async function () {
     else nextWaveNormal.push(full);
   }
 
-  // Seed Wave 1 from loaded resources, <script> tags, Ext.Loader class paths & all open_class from startMenuTree
-  for (const w of wins) {
+  function buildAppCallUrl(ep) {
+    const q = new URLSearchParams();
+    q.set('call', ep);
+    if (namHoc) q.set('app_nam_hoc', namHoc);
+    return `/v5/?${q.toString()}`;
+  }
+
+  // Append CSRF token ONLY right before sending the GET request (never stored in queuedUrls/visitedUrls)
+  function attachCsrfForFetch(u) {
+    if (!/[?&]call=/.test(u)) return u;
+    let out = u;
+    if (csrfTokens.my_token && !/[?&]my_token=/i.test(out)) {
+      out += (out.includes('?') ? '&' : '?') + 'my_token=' + encodeURIComponent(csrfTokens.my_token);
+    }
+    for (const [pk, pv] of Object.entries(extraTokenParams)) {
+      const re = new RegExp(`[?&]${pk}=`, 'i');
+      if (!re.test(out)) {
+        out += (out.includes('?') ? '&' : '?') + encodeURIComponent(pk) + '=' + encodeURIComponent(pv);
+      }
+    }
+    return out;
+  }
+
+  function isCsrfErrorText(txt) {
+    if (!txt || txt.length > 400) return false;
+    return /CSRF\s*Error/i.test(txt) || (/"success"\s*:\s*false/i.test(txt) && /csrf|token/i.test(txt));
+  }
+
+  async function extAjaxGet(u) {
+    return await new Promise((resolve) => {
+      try {
+        if (!window.Ext || !window.Ext.Ajax || typeof window.Ext.Ajax.request !== 'function') {
+          resolve({ ok: false, status: 0, text: '', ct: '', url: u, via: 'no-ext' });
+          return;
+        }
+        const reqUrl = attachCsrfForFetch(u);
+        window.Ext.Ajax.request({
+          url: reqUrl,
+          method: 'GET',
+          timeout: 5500,
+          disableCaching: false,
+          success: function (resp) {
+            const text = (resp && typeof resp.responseText === 'string') ? resp.responseText : '';
+            const ct = (resp && typeof resp.getResponseHeader === 'function')
+              ? String(resp.getResponseHeader('content-type') || '').toLowerCase()
+              : '';
+            resolve({ ok: true, status: (resp && resp.status) || 200, text, ct, url: u, via: 'ext-ajax' });
+          },
+          failure: function (resp) {
+            const text = (resp && typeof resp.responseText === 'string') ? resp.responseText : '';
+            resolve({ ok: false, status: (resp && resp.status) || 0, text, ct: '', url: u, via: 'ext-ajax' });
+          },
+        });
+      } catch (_) {
+        resolve({ ok: false, status: 0, text: '', ct: '', url: u, via: 'ext-err' });
+      }
+    });
+  }
+
+  async function rawFetchGet(u, isCallUrl) {
     try {
-      const perf = w.performance && w.performance.getEntriesByType
-        ? w.performance.getEntriesByType('resource')
-        : [];
-      for (const r of perf) {
-        const name = String(r.name || '');
-        if (name.startsWith(origin) && (/\.js(\?|$)/i.test(name) || r.initiatorType === 'script')) {
-          enqueueUrl(name, true, href);
-        }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+      const reqUrl = isCallUrl ? attachCsrfForFetch(u) : u;
+      const res = await fetch(reqUrl, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: isCallUrl ? ajaxHeaders : undefined,
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (timer) clearTimeout(timer);
+      if (!res.ok) return { ok: false, status: res.status, text: '', ct: '', url: res.url || u, via: 'fetch' };
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct && !ct.includes('javascript') && !ct.includes('text') && !ct.includes('json') && !ct.includes('html')) {
+        return { ok: false, status: res.status, text: '', ct, url: res.url || u, via: 'fetch-skip-ct' };
       }
-      const scripts = w.document ? w.document.querySelectorAll('script') : [];
-      for (const sc of scripts) {
-        if (sc.src) {
-          enqueueUrl(sc.src, true, href);
-        } else if (sc.textContent && sc.textContent.length > 20) {
-          inlineChunks.push({ src: (w === window ? 'inline-top' : 'inline-iframe'), text: sc.textContent });
-        }
-      }
-    } catch (_) {}
-  }
-
-  let extLoaderPathsTotal = 0;
-  try {
-    if (window.Ext && window.Ext.Loader && window.Ext.Loader.config && window.Ext.Loader.config.paths) {
-      const rawPaths = window.Ext.Loader.config.paths;
-      const entries = Object.entries(rawPaths);
-      extLoaderPathsTotal = entries.length;
-      for (const [clsKey, pathVal] of entries) {
-        const pv = String(pathVal || '').trim();
-        if (!pv || !/\.js(\?|$)/i.test(pv)) continue;
-        const isHi = /(Permission|Rbac|Admin|Role|Quyen|So_Diem|SoDauBai|Diem_Danh|Hoc_Sinh|Giao_Vien|Lich|Tkb|So_Chu_Nhiem|So_Hoc_Ba|Phan_Cong|Sll|Sms|Config|Khoa|Gadt)/i.test(clsKey + ' ' + pv);
-        enqueueUrl(pv, isHi, href);
-      }
-    }
-  } catch (_) {}
-
-  for (const oc of openClasses) {
-    const isHi = /(Permission|Rbac|Quyen|So_Diem|SoDauBai|sodaubai|Diem_Danh|diemdanh|Hoc_Sinh|Giao_Vien|Tkb|Lich|KySo|HocBa|DayThay|daythay|SoChuNhiem|sochunhiem|Phan_Cong|PhanCong|Gadt|Admin|Config)/i.test(oc);
-    if (/^app\./i.test(oc)) {
-      const q = namHoc ? `/v5/?call=${oc}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `/v5/?call=${oc}`;
-      enqueueUrl(q, isHi, href);
-    } else if (/^(MyDesktop|Module|module)\./i.test(oc)) {
-      const resolvedPath = resolveExtClassPath(oc);
-      if (resolvedPath) enqueueUrl(resolvedPath, isHi, href);
+      const text = await res.text();
+      return { ok: true, status: res.status, text, ct, url: res.url || u, via: 'fetch' };
+    } catch (_) {
+      return { ok: false, status: 0, text: '', ct: '', url: u, via: 'fetch-err' };
     }
   }
-  const seededQueueCount = nextWavePriority.length + nextWaveNormal.length;
+
+  async function safeReadOnlyGet(u) {
+    const isCallUrl = /[?&]call=/.test(u);
+    if (!isCallUrl) {
+      return await rawFetchGet(u, false);
+    }
+    // For ?call= URLs: try Ext.Ajax.request first (uses vnEdu's native beforerequest CSRF hook)
+    const extRes = await extAjaxGet(u);
+    if (extRes.ok && extRes.text && !isCsrfErrorText(extRes.text)) {
+      return extRes;
+    }
+    // Fallback to fetch with harvested my_token + X-CSRF-Token headers
+    const fetchRes = await rawFetchGet(u, true);
+    if (fetchRes.ok && fetchRes.text && !isCsrfErrorText(fetchRes.text)) {
+      return fetchRes;
+    }
+    // Return whichever gave a diagnostic body
+    return (fetchRes.text ? fetchRes : extRes);
+  }
 
   const endpointMap = new Map();
   const permKeyMap = new Map();
@@ -468,18 +653,16 @@ return (async function () {
     const rec = endpointMap.get(clean);
     rec.sources.add(srcName);
     if (contextSnippet) {
-      const pMatches = contextSnippet.match(/\b(nam_hoc|hoc_ky|tuan|lop_id|mon_id|gv_id|hoc_sinh_id|khoi|truong_id|role|role_id|trang_thai|object_type|cap_hoc|ngay|buoi|tiet|ma_quyen|nhom_quyen|permission|user_id|page|limit|start)\b/g);
+      const pMatches = contextSnippet.match(/\b(nam_hoc|app_nam_hoc|hoc_ky|tuan|lop_id|mon_id|gv_id|hoc_sinh_id|khoi|truong_id|role|role_id|trang_thai|object_type|cap_hoc|ngay|buoi|tiet|ma_quyen|nhom_quyen|permission|user_id|page|limit|start|node|folder_id|thu_muc_id|loai_ho_so|id_thu_muc|file_id|ky_so)\b/g);
       if (pMatches) {
-        for (const pm of pMatches.slice(0, 14)) rec.paramsHint.add(pm);
+        for (const pm of pMatches.slice(0, 16)) rec.paramsHint.add(pm);
       }
     }
 
     if (!WRITE_RE.test(clean) &&
         (/^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(clean) ||
-         /^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?\.main$/.test(clean))) {
-      const q = namHoc ? `/v5/?call=${clean}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `/v5/?call=${clean}`;
-      const isHi = /(phprbac|rbac|quyen|perm|role|so_dau_bai|sodaubai|sodiem|so_diem|diem_danh|hoc_sinh|giao_vien|tkb|lich_bao_giang|kyso|hocba|day_thay|daythay|chu_nhiem|phan_cong)/i.test(clean);
-      enqueueUrl(q, isHi, href);
+         /^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){0,3}\.(?:main|index|init|tree|list|dashboard)$/.test(clean))) {
+      enqueueUrl(buildAppCallUrl(clean), PRIORITY_HINT_RE.test(clean), href);
     }
   }
 
@@ -491,7 +674,7 @@ return (async function () {
       permKeyMap.set(k, { key: k, sources: [], samples: [] });
     }
     const rec = permKeyMap.get(k);
-    if (srcName && rec.sources.length < 4 && !rec.sources.includes(srcName)) {
+    if (srcName && rec.sources.length < 5 && !rec.sources.includes(srcName)) {
       rec.sources.push(srcName);
     }
     if (rec.samples.length < 3) {
@@ -503,22 +686,30 @@ return (async function () {
   }
 
   function scanSourceText(text, srcName, responseUrl) {
-    if (!text || text.length < 15) return;
+    if (!text || text.length < 12) return;
     const base = responseUrl || href;
-
-    // Pattern A1: app.xxx.yyy (2 to 7 dots, e.g. app.sodaubai.main, app.edu.so_diem.serv.get)
-    const reAppCall = /(?:call=)?(app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,7})/g;
     let m;
+
+    // Pattern A1: app.xxx.yyy (2 to 7 dots)
+    const reAppCall = /(?:call=)?(app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,7})/g;
     while ((m = reAppCall.exec(text)) !== null) {
       const ep = m[1];
-      if (/^app\.(js|css|min|png|jpg|svg|html)$/i.test(ep)) continue;
+      if (/^app\.(js|css|min|png|jpg|svg|html|config|name|title|id|length|prototype|toString)$/i.test(ep)) continue;
       const ctx = text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + m[0].length + 140));
       recordEndpoint(ep, srcName, ctx);
     }
 
-    // Pattern A2: Classic vnEdu ?call=edu.xxx.yyy / core.xxx.yyy / exam.xxx.yyy / vnedu.xxx.yyy / mam_non.xxx.yyy
-    const reClassicCall = /[?&]call=((?:edu|core|exam|vnedu|mam_non|sms|fostering|news|album|ebooks)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,6})/gi;
+    // Pattern A2: Classic vnEdu ?call=edu.xxx / core.xxx / exam.xxx / phpviet_truong.xxx ...
+    const reClassicCall = /[?&]call=((?:edu|core|exam|vnedu|mam_non|sms|phpviet_truong|fostering|news|album|ebooks)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,6})/gi;
     while ((m = reClassicCall.exec(text)) !== null) {
+      const ep = m[1];
+      const ctx = text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + m[0].length + 140));
+      recordEndpoint(ep, srcName, ctx);
+    }
+
+    // Pattern A3: Object-literal params { call: 'edu.xxx.yyy' } or call = 'app.kyso.serv.xxx'
+    const reObjCall = /\bcall\s*[:=]\s*['"`]((?:app|edu|core|exam|vnedu|mam_non|sms|phpviet_truong|fostering|news|album|ebooks)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,7})['"`]/gi;
+    while ((m = reObjCall.exec(text)) !== null) {
       const ep = m[1];
       const ctx = text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + m[0].length + 140));
       recordEndpoint(ep, srcName, ctx);
@@ -531,12 +722,12 @@ return (async function () {
       if (/\.(png|jpg|jpeg|gif|svg|css|woff|ttf|ico)$/i.test(raw)) continue;
       recordEndpoint(raw, srcName, '');
       if (/\.js(\?|$)/i.test(raw)) {
-        enqueueUrl(raw, /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(raw), base);
+        enqueueUrl(raw, PRIORITY_HINT_RE.test(raw), base);
       }
     }
 
     // Pattern C: <script src="..."> or <iframe src="..."> inside HTML module wrappers
-    const reHtmlSrc = /<(?:script|iframe)[^>]+src\s*=\s*['"]([^'"]{3,220})['"]/gi;
+    const reHtmlSrc = /<(?:script|iframe)[^>]+src\s*=\s*['"]([^'"]{3,260})['"]/gi;
     while ((m = reHtmlSrc.exec(text)) !== null) {
       const rawSrc = m[1];
       if (/\.js(\?|$)/i.test(rawSrc) || /[?&]call=app\./i.test(rawSrc)) {
@@ -544,18 +735,18 @@ return (async function () {
       }
     }
 
-    // Pattern D: Relative JS files (e.g. 'app/edu/.../xxx.js', './assets/index-xxx.js', 'static/...js')
-    const reRelJs = /['"`]((?:\.\/|\/v5\/|v5\/|\/)?(?:app|static|js|assets|dist|modules?)\/[a-zA-Z0-9_./-]+\.js(?:\?[^'"`\s]{0,50})?)['"`]/g;
+    // Pattern D: Relative JS files (e.g. 'app/edu/.../xxx.js', './assets/index-xxx.js', 'module/...js')
+    const reRelJs = /['"`]((?:\.\/|\/v5\/|v5\/|\/)?(?:app|static|js|assets|dist|modules?|module)\/[a-zA-Z0-9_./-]+\.js(?:\?[^'"`\s]{0,60})?)['"`]/g;
     while ((m = reRelJs.exec(text)) !== null) {
-      enqueueUrl(m[1], /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(m[1]), base);
+      enqueueUrl(m[1], PRIORITY_HINT_RE.test(m[1]), base);
     }
 
-    // Pattern E: ExtJS class names referenced in Ext.require / Ext.create -> resolve via Ext.Loader.getPath
-    const reExtCls = /['"`]((?:MyDesktop|Module|App)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,5})['"`]/g;
+    // Pattern E: ExtJS class names referenced in Ext.require / Ext.create / requires / extend
+    const reExtCls = /['"`]((?:MyDesktop|Module|App|VnEdu|Edu)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,5})['"`]/g;
     while ((m = reExtCls.exec(text)) !== null) {
       const p = resolveExtClassPath(m[1]);
       if (p) {
-        enqueueUrl(p, /(Rbac|Quyen|Perm|Edu|Sdb|Diem|HocSinh|GiaoVien|Tkb|KySo|HocBa)/i.test(m[1]), base);
+        enqueueUrl(p, PRIORITY_HINT_RE.test(m[1]), base);
       }
     }
 
@@ -573,7 +764,65 @@ return (async function () {
     }
   }
 
-  for (const ch of inlineChunks) scanSourceText(ch.text, ch.src, href);
+  // Seed Wave 1:
+  // (A) FIRST put ALL open_class app.* modules at the VERY FRONT of Priority queue so they are never starved
+  for (const oc of openClasses) {
+    if (/^app\./i.test(oc)) {
+      enqueueUrl(buildAppCallUrl(oc), true, href);
+    } else if (/^(MyDesktop|Module|module)\./i.test(oc)) {
+      const resolvedPath = resolveExtClassPath(oc);
+      if (resolvedPath) enqueueUrl(resolvedPath, PRIORITY_HINT_RE.test(oc), href);
+    }
+  }
+
+  // (B) Harvest loaded scripts, inline scripts, AND live XHR/fetch performance entries across all windows
+  let liveXhrCapturedCount = 0;
+  for (const w of wins) {
+    try {
+      const wHref = (w.location && w.location.href) || href;
+      const perf = w.performance && w.performance.getEntriesByType
+        ? w.performance.getEntriesByType('resource')
+        : [];
+      for (const r of perf) {
+        const name = String(r.name || '');
+        if (!name.startsWith(origin)) continue;
+        if (/\.js(\?|$)/i.test(name) || r.initiatorType === 'script') {
+          enqueueUrl(name, true, wHref);
+        } else if (r.initiatorType === 'xmlhttprequest' || r.initiatorType === 'fetch' || /[?&]call=/i.test(name)) {
+          liveXhrCapturedCount++;
+          scanSourceText(safeRedact(name), w === window ? 'live-xhr-top' : 'live-xhr-iframe', wHref);
+        }
+      }
+      const scripts = w.document ? w.document.querySelectorAll('script') : [];
+      for (const sc of scripts) {
+        if (sc.src) {
+          enqueueUrl(sc.src, true, wHref);
+        } else if (sc.textContent && sc.textContent.length > 20) {
+          inlineChunks.push({ src: (w === window ? 'inline-top' : 'inline-iframe'), text: sc.textContent, url: wHref });
+        }
+      }
+    } catch (_) {}
+  }
+
+  // (C) Harvest all Ext.Loader.config.paths across all windows
+  for (const w of wins) {
+    try {
+      if (w.Ext && w.Ext.Loader && w.Ext.Loader.config && w.Ext.Loader.config.paths) {
+        const entries = Object.entries(w.Ext.Loader.config.paths);
+        if (entries.length > extLoaderPathsTotal) extLoaderPathsTotal = entries.length;
+        for (const [clsKey, pathVal] of entries) {
+          const pv = String(pathVal || '').trim();
+          if (!pv || !/\.js(\?|$)/i.test(pv)) continue;
+          enqueueUrl(pv, PRIORITY_HINT_RE.test(clsKey + ' ' + pv), href);
+        }
+      }
+    } catch (_) {}
+  }
+
+  const seededQueueCount = nextWavePriority.length + nextWaveNormal.length;
+
+  // Scan inline scripts, live ExtJS stores, and menu open_classes immediately before BFS
+  for (const ch of inlineChunks) scanSourceText(ch.text, ch.src, ch.url || href);
   for (const st of extRbacStores) {
     if (st.proxyUrl) scanSourceText(st.proxyUrl, `ExtStore:${st.storeId}`, href);
   }
@@ -585,6 +834,9 @@ return (async function () {
 
   let scannedJsCount = 0;
   let failedJsCount = 0;
+  let appCallOkCount = 0;
+  let appCallFailCount = 0;
+  let csrfErrorCount = 0;
   let wavesCompleted = 0;
   let exhausted = false;
 
@@ -608,30 +860,50 @@ return (async function () {
     for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
       const batch = toFetch.slice(i, i + CONCURRENCY);
       await Promise.all(batch.map(async (u) => {
+        const isCallUrl = /[?&]call=/.test(u);
+        const shortName = safeRedact(u.replace(origin, ''));
         try {
-          const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
-          const reqUrl = (csrfQuerySuffix && /[?&]call=/.test(u) && !/[?&](?:csrf|token)/i.test(u))
-            ? (u + csrfQuerySuffix)
-            : u;
-          const res = await fetch(reqUrl, {
-            method: 'GET',
-            credentials: 'same-origin',
-            headers: /[?&]call=/.test(u) ? ajaxHeaders : undefined,
-            signal: ctrl ? ctrl.signal : undefined,
-          });
-          if (timer) clearTimeout(timer);
-          if (!res.ok) { failedJsCount++; return; }
-          const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (ct && !ct.includes('javascript') && !ct.includes('text') && !ct.includes('json') && !ct.includes('html')) return;
-          const txt = await res.text();
-          if (!txt || txt.length > 2.5 * 1024 * 1024) return;
-          const shortName = safeRedact(u.replace(origin, ''));
-          if (fetchSamples.length < 12 && (wave >= 2 || /\?call=app\./i.test(shortName))) {
+          const res = await safeReadOnlyGet(u);
+          if (!res || !res.ok || !res.text) {
+            failedJsCount++;
+            if (isCallUrl) {
+              appCallFailCount++;
+              if (res && isCsrfErrorText(res.text)) csrfErrorCount++;
+              if (appErrorSamples.length < 15) {
+                appErrorSamples.push({
+                  wave,
+                  url: shortName,
+                  via: (res && res.via) || '',
+                  status: (res && res.status) || 0,
+                  head: safeRedact(String((res && res.text) || '').slice(0, 120).replace(/\s+/g, ' ')),
+                });
+              }
+            }
+            return;
+          }
+          const txt = res.text;
+          if (txt.length > 3.0 * 1024 * 1024) return;
+          if (isCallUrl && isCsrfErrorText(txt)) {
+            csrfErrorCount++;
+            appCallFailCount++;
+            if (appErrorSamples.length < 15) {
+              appErrorSamples.push({
+                wave,
+                url: shortName,
+                via: res.via || '',
+                status: res.status || 200,
+                head: safeRedact(txt.slice(0, 120).replace(/\s+/g, ' ')),
+              });
+            }
+            return;
+          }
+          if (isCallUrl) appCallOkCount++;
+          if (fetchSamples.length < 25 && (isCallUrl || wave >= 2)) {
             fetchSamples.push({
               wave,
+              via: res.via || '',
               url: shortName,
-              ct: ct.slice(0, 40),
+              ct: String(res.ct || '').slice(0, 40),
               len: txt.length,
               head: safeRedact(txt.slice(0, 140).replace(/\s+/g, ' ')),
             });
@@ -640,6 +912,7 @@ return (async function () {
           scannedJsCount++;
         } catch (_) {
           failedJsCount++;
+          if (isCallUrl) appCallFailCount++;
         }
       }));
     }
@@ -657,7 +930,7 @@ return (async function () {
       module: e.module,
       kind: e.kind,
       paramsHint: Array.from(e.paramsHint).sort(),
-      sources: Array.from(e.sources).slice(0, 4),
+      sources: Array.from(e.sources).slice(0, 5),
     }))
     .sort((a, b) => a.module.localeCompare(b.module) || a.endpoint.localeCompare(b.endpoint));
 
@@ -676,12 +949,12 @@ return (async function () {
 
   const permissions = Array.from(permKeyMap.values())
     .sort((a, b) => a.key.localeCompare(b.key))
-    .slice(0, 800);
+    .slice(0, 2000);
 
   return {
     ok: true,
     readOnlyVerified: true,
-    scannerVersion: 6,
+    scannerVersion: 7,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary: {
@@ -694,6 +967,12 @@ return (async function () {
       permissionKeysCount: permissions.length,
       scannedJsFiles: scannedJsCount,
       failedJsFiles: failedJsCount,
+      appCallOkCount,
+      appCallFailCount,
+      csrfErrorCount,
+      liveXhrCapturedCount,
+      liveStoresCount: extRbacStores.length,
+      iframesCount: Math.max(0, wins.length - 1),
       wavesCompleted,
       exhausted,
       extDesktopClassesCount: extDesktopClasses.length,
@@ -701,16 +980,24 @@ return (async function () {
     },
     debugStats: {
       windowUrlType: typeof window.URL,
+      csrfTokenDetected: Boolean(csrfTokens.my_token || csrfTokens.headerToken),
+      csrfTokenSource: csrfTokens.source || (csrfTokens.headerToken ? 'header' : 'none'),
       extLoaderPathsTotal,
       seededQueueCount,
+      appCallOkCount,
+      appCallFailCount,
+      csrfErrorCount,
+      liveXhrCapturedCount,
+      iframesCount: Math.max(0, wins.length - 1),
     },
     sessionInfo,
     extLoaderPaths,
     fetchSamples,
+    appErrorSamples,
     flatMenuCatalog,
-    extDesktopClasses: extDesktopClasses.slice(0, 600),
-    extRbacStores,
-    menuItems: menuItems.slice(0, 600),
+    extDesktopClasses: extDesktopClasses.slice(0, 800),
+    extRbacStores: extRbacStores.slice(0, 400),
+    menuItems: menuItems.slice(0, 800),
     permissions,
     byModule,
   };
@@ -761,6 +1048,7 @@ return (async function () {
     final permByKey = <String, Map<String, dynamic>>{};
     final menuByKey = <String, Map<String, dynamic>>{};
     final flatMenuById = <String, Map<String, dynamic>>{};
+    final storeByKey = <String, Map<String, dynamic>>{};
     final extClasses = <String>{};
     final scannedAccounts = <String>{};
 
@@ -849,6 +1137,14 @@ return (async function () {
           flatMenuById[fk] = m;
         }
       }
+      if (src['extRbacStores'] is List) {
+        for (final item in src['extRbacStores'] as List) {
+          if (item is! Map) continue;
+          final m = Map<String, dynamic>.from(item);
+          final sk = '${m['storeId']}|${m['proxyUrl']}';
+          storeByKey[sk] = m;
+        }
+      }
       if (src['extDesktopClasses'] is List) {
         for (final c in src['extDesktopClasses'] as List) {
           extClasses.add(c.toString());
@@ -924,6 +1220,12 @@ return (async function () {
       'permissionKeysCount': sortedPerms.length,
       'scannedJsFiles': freshSummary['scannedJsFiles'] ?? 0,
       'failedJsFiles': freshSummary['failedJsFiles'] ?? 0,
+      'appCallOkCount': freshSummary['appCallOkCount'] ?? 0,
+      'appCallFailCount': freshSummary['appCallFailCount'] ?? 0,
+      'csrfErrorCount': freshSummary['csrfErrorCount'] ?? 0,
+      'liveXhrCapturedCount': freshSummary['liveXhrCapturedCount'] ?? 0,
+      'liveStoresCount': storeByKey.length,
+      'iframesCount': freshSummary['iframesCount'] ?? 0,
       'wavesCompleted': freshSummary['wavesCompleted'] ?? 1,
       'exhausted': freshSummary['exhausted'] ?? false,
       'extDesktopClassesCount': extClasses.length,
@@ -935,7 +1237,7 @@ return (async function () {
     return {
       'ok': true,
       'readOnlyVerified': true,
-      'scannerVersion': 6,
+      'scannerVersion': 7,
       'runCount': prevRuns + 1,
       'lastUpdatedAt': DateTime.now().toIso8601String(),
       'scannedAccounts': scannedAccounts.toList()..sort(),
@@ -944,9 +1246,10 @@ return (async function () {
       'sessionInfo': fresh['sessionInfo'],
       'extLoaderPaths': fresh['extLoaderPaths'] ?? existing?['extLoaderPaths'] ?? const {},
       'fetchSamples': fresh['fetchSamples'] ?? const [],
+      'appErrorSamples': fresh['appErrorSamples'] ?? const [],
       'flatMenuCatalog': flatMenuById.values.toList(),
       'extDesktopClasses': extClasses.toList()..sort(),
-      'extRbacStores': fresh['extRbacStores'] ?? existing?['extRbacStores'] ?? const [],
+      'extRbacStores': storeByKey.values.toList(),
       'menuItems': menuByKey.values.toList(),
       'permissions': sortedPerms,
       'byModule': byModule,

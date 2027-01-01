@@ -3507,7 +3507,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.038)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.039)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -4035,6 +4035,29 @@ class _AccountsScreenState extends State<AccountsScreen>
                             '${summary['wavesCompleted'] ?? 1} tầng',
                             Colors.deepPurple,
                           ),
+                          if (summary.containsKey('appCallOkCount'))
+                            _buildAdminStatChip(
+                              cs,
+                              'App OK',
+                              '${summary['appCallOkCount'] ?? 0}',
+                              Colors.green.shade700,
+                            ),
+                          if (summary.containsKey('csrfErrorCount'))
+                            _buildAdminStatChip(
+                              cs,
+                              'Lỗi CSRF',
+                              '${summary['csrfErrorCount'] ?? 0}',
+                              (summary['csrfErrorCount'] ?? 0) == 0
+                                  ? Colors.teal
+                                  : Colors.red.shade700,
+                            ),
+                          if (summary.containsKey('liveXhrCapturedCount'))
+                            _buildAdminStatChip(
+                              cs,
+                              'Live XHR',
+                              '${summary['liveXhrCapturedCount'] ?? 0}',
+                              Colors.cyan.shade700,
+                            ),
                         ],
                       ),
                       const SizedBox(height: 10),
