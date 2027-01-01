@@ -1,5 +1,5 @@
 {
-  "version": "3.1.041+533",
+  "version": "3.1.042+534",
   "totalScreens": 27,
   "features": [
     {
@@ -625,6 +625,28 @@
       ],
       "services": [
         "app_shared_data_store.dart",
+        "vnedu_v2_api_service.dart"
+      ]
+    },
+    {
+      "id": "hoso_giaoduc",
+      "title": "Hồ sơ giáo dục & Ký số (100% Native)",
+      "screen": "lib/screens/hoso_giaoduc_screen.dart",
+      "tabIndex": 27,
+      "vipTier": "GVBM",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "kySo"
+      ],
+      "writes": [
+        "kySo"
+      ],
+      "apiGroups": [
+        "04_sdb_kyso"
+      ],
+      "services": [
+        "hoso_giaoduc_service.dart",
         "vnedu_v2_api_service.dart"
       ]
     }

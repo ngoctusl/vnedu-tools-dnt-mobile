@@ -1,5 +1,5 @@
 {
-  "version": "3.1.041+533",
+  "version": "3.1.042+534",
   "stats": {
     "rawEndpointsScanned": 449,
     "uniqueEndpoints": 260,
@@ -501,6 +501,114 @@
           "paramsHint": [],
           "variantsCollapsed": 1,
           "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.thumuc.getList2",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Lấy cây thư mục Hồ sơ giáo dục chính"
+        },
+        {
+          "endpoint": "app.kyso.serv.thumuc.getList3",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Lấy cây thư mục Hồ sơ giáo dục (dự phòng)"
+        },
+        {
+          "endpoint": "app.kyso.serv.thumuc.getListRootMenu",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Lấy menu gốc thư mục Hồ sơ giáo dục"
+        },
+        {
+          "endpoint": "app.kyso.serv.thumuc.getListHopTaiLieu",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Lấy danh sách Hộp tài liệu"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.getList",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Lấy danh sách tệp trong thư mục Hồ sơ giáo dục"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.downloadFile",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Tải tệp hồ sơ giáo dục trực tiếp"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.getHistory",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Xem lịch sử ký số & phiên bản tệp"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.checkFileKySo2",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Kiểm tra trạng thái ký số (v2)"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.checkDungLuongHss",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Kiểm tra dung lượng lưu trữ hồ sơ số"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.getListFileDaXoa",
+          "method": "GET",
+          "kind": "READ",
+          "description": "Lấy danh sách tệp trong thùng rác hồ sơ"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.rollbackRecycle",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Khôi phục tệp từ thùng rác hồ sơ"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.saveNote",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Lưu ghi chú cho tệp hồ sơ"
+        },
+        {
+          "endpoint": "app.kyso.serv.smartca.hashFile",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Tạo mã băm tệp Hồ sơ giáo dục (VNPT SmartCA)"
+        },
+        {
+          "endpoint": "app.kyso.serv.smartca.sign",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Gửi lệnh ký số tệp Hồ sơ giáo dục (VNPT SmartCA)"
+        },
+        {
+          "endpoint": "app.kyso.serv.mysign_base.hashFile",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Tạo mã băm tệp Hồ sơ giáo dục (Viettel MySign)"
+        },
+        {
+          "endpoint": "app.kyso.serv.bcy_base.hashFile",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Tạo mã băm tệp Hồ sơ giáo dục (Ban Cơ yếu CP)"
+        },
+        {
+          "endpoint": "app.kyso.serv.bcy_base.sign",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Gửi lệnh ký số tệp Hồ sơ giáo dục (Ban Cơ yếu CP)"
+        },
+        {
+          "endpoint": "app.kyso.serv.kysoit3.sign",
+          "method": "POST",
+          "kind": "WRITE",
+          "description": "Ký số tệp Hồ sơ giáo dục qua VNPT Plugin / IT3"
         }
       ]
     },

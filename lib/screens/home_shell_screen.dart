@@ -40,6 +40,7 @@ import 'gvbm_hub_screen.dart';
 import 'gvcn_hub_screen.dart';
 import 'bgh_dashboard_screen.dart';
 import 'hocba_sll_hub_screen.dart';
+import 'hoso_giaoduc_screen.dart';
 import 'school_info_hub_screen.dart';
 import '../services/vip_feature_gate.dart';
 import '../services/vnedu_v2_api_service.dart';
@@ -88,6 +89,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _gvbmHubOpenTrigger = 0;
   int _gvcnHubOpenTrigger = 0;
   int _hocBaSllHubOpenTrigger = 0;
+  int _hosoGiaoDucOpenTrigger = 0;
   int _bghDashboardOpenTrigger = 0;
   int _schoolInfoHubOpenTrigger = 0;
   Map<String, dynamic>? _detectedVnEduRoles;
@@ -314,6 +316,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'title': 'Sổ đầu bài & Ký số',
       'navLabel': 'SĐB',
       'sub': 'Ký số SmartCA, ghi tiết & thống kê SĐB',
+    },
+    {
+      'id': '__native_hoso_giaoduc',
+      'tier': 'vip1',
+      'icon': Icons.folder_special_rounded,
+      'color': Color(0xFF0284C7),
+      'title': 'Hồ sơ giáo dục & Ký số',
+      'navLabel': 'Hồ sơ GD',
+      'sub': 'Cây thư mục, yêu thích & ký số trực tiếp',
     },
     {
       'id': 'lbg',
@@ -3746,7 +3757,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_khdh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 6;
@@ -3755,7 +3766,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_kyso_sdth') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 8;
@@ -3765,7 +3776,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_daily_reminder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 9;
@@ -3774,7 +3785,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_student_count') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 10;
@@ -3783,7 +3794,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_auto_log') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 11;
@@ -3793,7 +3804,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_giao_an') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 12;
@@ -3806,7 +3817,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_diem_danh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 13;
@@ -3816,7 +3827,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_lop_va_anh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 14;
@@ -3826,7 +3837,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_so_diem_gv') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 15;
@@ -3836,7 +3847,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_free_periods') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 16;
@@ -3846,7 +3857,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_handwriting_scan') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 17;
@@ -3856,7 +3867,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_tkb_builder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 18;
@@ -3866,7 +3877,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_salary_allowance') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 19;
@@ -3876,7 +3887,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_report_builder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 20;
@@ -3886,7 +3897,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_exam_schedule') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 21;
@@ -3896,7 +3907,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_gvbm_hub') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _activeFeatureTitle = 'Trung tâm GVBM 2.0';
@@ -3907,7 +3918,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_gvcn_hub') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _activeFeatureTitle = 'Trợ lý GVCN 2.0';
@@ -3918,7 +3929,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_bgh_dashboard') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _activeFeatureTitle = 'Điều hành BGH 2.0';
@@ -3929,7 +3940,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_school_info') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _activeFeatureTitle = 'Lịch tuần & Văn bản';
@@ -3940,7 +3951,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__native_hocba_sll_hub') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
           _previousNavTab = _currentTab;
         }
         _activeFeatureTitle = 'Học bạ số & SLL';
@@ -3949,8 +3960,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       });
       return;
     }
+    if (tabId == '__native_hoso_giaoduc') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
+          _previousNavTab = _currentTab;
+        }
+        _activeFeatureTitle = 'Hồ sơ giáo dục & Ký số';
+        _currentTab = 27;
+        _hosoGiaoDucOpenTrigger++;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) {
+      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) {
         _previousNavTab = _currentTab;
       }
       _activeFeatureId = tabId;
@@ -5528,7 +5550,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25 || _currentTab == 26) {
+    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25 || _currentTab == 26 || _currentTab == 27) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -6271,6 +6293,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           return _currentTab == 23;
         case '__native_hocba_sll_hub':
           return _currentTab == 26;
+        case '__native_hoso_giaoduc':
+          return _currentTab == 27;
         case '__native_bgh_dashboard':
           return _currentTab == 24;
         case '__native_school_info':
@@ -6463,7 +6487,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25 || _currentTab == 26)
+          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25 || _currentTab == 26 || _currentTab == 27)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () => setState(() {
@@ -6474,7 +6498,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26) ...[
+              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16 && _currentTab != 17 && _currentTab != 18 && _currentTab != 19 && _currentTab != 20 && _currentTab != 21 && _currentTab != 22 && _currentTab != 23 && _currentTab != 24 && _currentTab != 25 && _currentTab != 26 && _currentTab != 27) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -7269,6 +7293,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenVnEduModule: _openVnEduExtModule,
+            ),
+
+            // 27: Hồ sơ giáo dục & Ký số 100% Native (Cây thư mục, Yêu thích & 4 cơ chế Ký số)
+            HoSoGiaoDucScreen(
+              openTrigger: _hosoGiaoDucOpenTrigger,
+              getWebController: () => _bridge.pageController,
+              onBridgeCall: _callBridgeAction,
             ),
           ],
         ),
