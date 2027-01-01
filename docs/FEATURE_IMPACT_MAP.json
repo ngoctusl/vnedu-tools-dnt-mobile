@@ -1,5 +1,5 @@
 {
-  "version": "3.1.045+537",
+  "version": "3.1.046+538",
   "totalScreens": 27,
   "features": [
     {
@@ -348,7 +348,9 @@
       "services": [
         "teacher_gradebook_service.dart",
         "gradebook_export_service.dart",
-        "offline_cache_service.dart"
+        "offline_cache_service.dart",
+        "lib/services/grade_calibration_service.dart",
+        "lib/widgets/so_diem_calibration_tab.dart"
       ]
     },
     {

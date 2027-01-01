@@ -10,6 +10,7 @@ import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
 import '../services/teacher_gradebook_service.dart';
 import '../services/gradebook_export_service.dart';
+import '../widgets/so_diem_calibration_tab.dart';
 
 class SoDiemGvScreen extends StatefulWidget {
   final int openTrigger;
@@ -41,6 +42,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   String _selectedClass = '';
   String _selectedSubject = TeacherGradebookService.defaultSubjects.first;
   String _selectedSemester = 'HK1';
+  int _activeSubTab = 0; // 0: Sổ điểm | 1: Cân đối & Đối chiếu
   String _selectedColFilter = 'all'; // 'all' | tx1..tx6, gk, ck, dtb, nx
   String _aiTargetCol = 'tx1'; // tx1..tx6, gk, ck
   static const String _kPrefTxColsMap = 'dnt_sdgv_tx_cols_map_v1';
@@ -7794,6 +7796,252 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     );
   }
 
+  Future<void> _applyCalibratedRows(
+    List<GradeStudentRow> updatedRows, {
+    required String summaryMessage,
+  }) async {
+    final s = _sheet;
+    if (s == null) return;
+    s.rows = updatedRows;
+    await _svc.saveSheet(s);
+    if (!mounted) return;
+    setState(() {
+      _sheet = s;
+      if (_selectedSemester == 'HK1') _hk1Sheet = s;
+      if (_selectedSemester == 'HK2') _hk2Sheet = s;
+      _activeSubTab = 0;
+    });
+    _toast(summaryMessage);
+  }
+
+  Future<void> _restoreCalibratedUndoSheet(GradebookSheet restoredSheet) async {
+    await _svc.saveSheet(restoredSheet);
+    if (!mounted) return;
+    setState(() {
+      _sheet = restoredSheet;
+      if (_selectedSemester == 'HK1') _hk1Sheet = restoredSheet;
+      if (_selectedSemester == 'HK2') _hk2Sheet = restoredSheet;
+    });
+    _toast('Đã hoàn tác bảng điểm về trạng thái trước khi cân đối.');
+  }
+
+  Widget _buildSubTabSwitcher({
+    required Color cardBg,
+    required Color borderColor,
+    required ColorScheme cs,
+    required bool isDark,
+  }) {
+    Widget tabBtn({
+      required int index,
+      required IconData icon,
+      required String label,
+    }) {
+      final active = _activeSubTab == index;
+      return Expanded(
+        child: InkWell(
+          onTap: () {
+            if (_activeSubTab != index) {
+              setState(() => _activeSubTab = index);
+            }
+          },
+          borderRadius: BorderRadius.circular(10),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+            decoration: BoxDecoration(
+              color: active
+                  ? cs.primary
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: active
+                      ? cs.onPrimary
+                      : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569)),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: active
+                          ? cs.onPrimary
+                          : (isDark
+                              ? const Color(0xFFCBD5E1)
+                              : const Color(0xFF475569)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 6, 10, 2),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          tabBtn(
+            index: 0,
+            icon: Icons.grid_on_rounded,
+            label: 'Sổ điểm',
+          ),
+          const SizedBox(width: 4),
+          tabBtn(
+            index: 1,
+            icon: Icons.balance_rounded,
+            label: 'Cân đối & Đối chiếu',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCalibrationSelectorBar({
+    required Color cardBg,
+    required Color borderColor,
+    required bool isDark,
+  }) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 24,
+            child: DropdownButtonFormField<String>(
+              value: _displayClasses.contains(_selectedClass)
+                  ? _selectedClass
+                  : null,
+              isExpanded: true,
+              iconSize: 18,
+              dropdownColor: cardBg,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
+              ),
+              decoration: _compactFieldDecoration(
+                label: 'Lớp',
+                isDark: isDark,
+                borderColor: borderColor,
+              ),
+              items: _displayClasses
+                  .map((c) => DropdownMenuItem(
+                        value: c,
+                        child: Text(c, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null && v != _selectedClass) {
+                  _selectedClass = v;
+                  _saveLastPosition(resetScroll: true);
+                  _loadCurrentSheet();
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            flex: 46,
+            child: DropdownButtonFormField<String>(
+              value: _displaySubjects.contains(_selectedSubject)
+                  ? _selectedSubject
+                  : _displaySubjects.first,
+              isExpanded: true,
+              iconSize: 18,
+              dropdownColor: cardBg,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
+              ),
+              decoration: _compactFieldDecoration(
+                label: 'Môn học',
+                isDark: isDark,
+                borderColor: borderColor,
+              ),
+              items: _displaySubjects
+                  .map((m) => DropdownMenuItem(
+                        value: m,
+                        child: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null && v != _selectedSubject) {
+                  setState(() {
+                    _selectedSubject = v;
+                    _clampSelectedColsForSubject();
+                    final subCls = _displayClasses;
+                    if (subCls.isNotEmpty && !subCls.contains(_selectedClass)) {
+                      _selectedClass = subCls.first;
+                    }
+                  });
+                  _saveLastPosition(resetScroll: true);
+                  _loadCurrentSheet();
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            flex: 24,
+            child: DropdownButtonFormField<String>(
+              value: _selectedSemester,
+              isExpanded: true,
+              iconSize: 18,
+              dropdownColor: cardBg,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
+              ),
+              decoration: _compactFieldDecoration(
+                label: 'HK',
+                isDark: isDark,
+                borderColor: borderColor,
+              ),
+              items: const [
+                DropdownMenuItem(value: 'HK1', child: Text('HK1', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'HK2', child: Text('HK2', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'CN', child: Text('Cả năm', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) {
+                if (v != null && v != _selectedSemester) {
+                  _selectedSemester = v;
+                  _saveLastPosition(resetScroll: true);
+                  _loadCurrentSheet();
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -7844,6 +8092,32 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
     return Column(
       children: [
+        _buildSubTabSwitcher(
+          cardBg: cardBg,
+          borderColor: borderColor,
+          cs: cs,
+          isDark: isDark,
+        ),
+        if (_activeSubTab == 1) ...[
+          _buildCalibrationSelectorBar(
+            cardBg: cardBg,
+            borderColor: borderColor,
+            isDark: isDark,
+          ),
+          Expanded(
+            child: SoDiemCalibrationTab(
+              sheet: _sheet,
+              hk1Sheet: _hk1Sheet,
+              selectedClass: _selectedClass,
+              selectedSubject: _selectedSubject,
+              selectedSemester: _selectedSemester,
+              availableSubjects: _displaySubjects,
+              onBridgeCall: widget.onBridgeCall,
+              onApplyCalibratedRows: _applyCalibratedRows,
+              onRestoreUndoSheet: _restoreCalibratedUndoSheet,
+            ),
+          ),
+        ] else ...[
         // ── Khối điều khiển gọn đẹp 3 hàng ──
         Container(
           margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
@@ -9351,6 +9625,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
         ),
+        ],
       ],
     );
   }
