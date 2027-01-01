@@ -331,11 +331,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': 'lbg',
       'tier': 'vip1',
-      'hideInGrid': true,
-      'icon': Icons.event_note_rounded,
+      'icon': Icons.draw_rounded,
       'color': Color(0xFFF37021),
-      'title': 'Xuất Lịch báo giảng',
-      'sub': 'Ký số & duyệt LBG',
+      'title': 'Xuất & Ký số LBG',
+      'sub': 'Xuất, ký số & duyệt LBG',
     },
     {
       'id': '__native_diem_danh',
@@ -7494,6 +7493,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 await _reloadOfflineCache();
               },
               onSyncLbgFromWeb: () => _syncFeatureData('lbg'),
+              onOpenLbgExport: () => _openAppFeature('lbg', 'Xuất & Ký số LBG'),
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),

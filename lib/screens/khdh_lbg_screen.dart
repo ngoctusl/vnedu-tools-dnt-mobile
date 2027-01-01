@@ -139,6 +139,7 @@ class KhdhLbgScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(
       String action, Map<String, dynamic> payload)? onBridgeCall;
   final VoidCallback? onOpenVnEduWeb;
+  final VoidCallback? onOpenLbgExport;
 
   const KhdhLbgScreen({
     super.key,
@@ -151,6 +152,7 @@ class KhdhLbgScreen extends StatefulWidget {
     required this.onSyncLbgFromWeb,
     this.onBridgeCall,
     this.onOpenVnEduWeb,
+    this.onOpenLbgExport,
   });
 
   @override
@@ -1975,6 +1977,23 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                           size: 16),
                       label: const Text('Tạo tuần mới'),
                     ),
+                    if (widget.onOpenLbgExport != null) ...[
+                      const SizedBox(width: 6),
+                      FilledButton.icon(
+                        onPressed: _busy ? null : widget.onOpenLbgExport,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFF37021),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          visualDensity: VisualDensity.compact,
+                          textStyle: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                        icon: const Icon(Icons.draw_rounded, size: 16),
+                        label: const Text('Xuất & Ký số LBG'),
+                      ),
+                    ],
                     const SizedBox(width: 6),
                     FilledButton.tonalIcon(
                       onPressed: _busy || currentWeekValue == 'ALL'
