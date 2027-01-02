@@ -197,12 +197,27 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       _loadingAudit = true;
       _auditError = null;
     });
-    final res = await VnEduV2ApiService.fetchGvbmGradeAudit(
-      widget.getWebController(),
-      hocKy: _hocKy,
-      capHoc: AppSharedDataStore.instance.capHoc,
-      force: force,
-    );
+    Map<String, dynamic> res;
+    try {
+      res = await VnEduV2ApiService.fetchGvbmGradeAudit(
+        widget.getWebController(),
+        hocKy: _hocKy,
+        capHoc: AppSharedDataStore.instance.capHoc,
+        force: force,
+      );
+    } catch (e) {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loadingAudit = false;
+          _auditError = 'Lỗi tải dữ liệu sổ điểm: $e';
+        });
+      }
+      return;
+    } finally {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch != reqEpoch && _loadingAudit) {
+        setState(() => _loadingAudit = false);
+      }
+    }
     if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] != true) {
       setState(() {
@@ -231,11 +246,15 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     if (_thieuDiem.isEmpty) return;
     final lines = <String>['CẢNH BÁO THIẾU ĐIỂM HK $_hocKy (${_thieuDiem.length} mục):'];
     for (final item in _thieuDiem.take(40)) {
-      final name = (item['ho_ten'] ?? item['ten_hs'] ?? item['ten_lop'] ?? 'Học sinh').toString();
-      final lop = (item['ten_lop'] ?? '').toString();
-      final mon = (item['ten_mon'] ?? '').toString();
-      final thieu = (item['so_cot_thieu'] ?? '').toString();
-      lines.add('- $name${lop.isNotEmpty ? ' ($lop)' : ''}${mon.isNotEmpty ? ' • $mon' : ''}${thieu.isNotEmpty ? ' • thiếu $thieu cột' : ''}');
+      final nameRaw = VnEduV2ApiService.cleanApiText(
+        item['ho_ten'] ?? item['ten_hs'] ?? item['ten_lop'] ?? '',
+        maxLen: 70,
+      );
+      final name = nameRaw.isNotEmpty ? nameRaw : 'Học sinh';
+      final lop = VnEduV2ApiService.cleanApiText(item['ten_lop'] ?? item['ten_lop_hoc'] ?? '', maxLen: 36);
+      final mon = VnEduV2ApiService.cleanApiText(item['ten_mon'] ?? item['ten_mon_hoc'] ?? '', maxLen: 44);
+      final thieu = VnEduV2ApiService.cleanApiText(item['so_cot_thieu'] ?? item['chua_nhap'] ?? '', maxLen: 16);
+      lines.add('- $name${lop.isNotEmpty && lop != name ? ' ($lop)' : ''}${mon.isNotEmpty ? ' • $mon' : ''}${thieu.isNotEmpty && thieu != '0' ? ' • thiếu $thieu cột' : ''}');
     }
     await Clipboard.setData(ClipboardData(text: lines.join('\n')));
     if (!mounted) return;

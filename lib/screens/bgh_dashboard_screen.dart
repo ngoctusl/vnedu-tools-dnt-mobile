@@ -835,19 +835,35 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             const Text('Thống kê tình hình nhập điểm', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
             const SizedBox(height: 6),
             ..._tkNhapDiem.take(25).map((r) {
-              final title = (r['ten_lop'] ?? r['ten_mon'] ?? r['ho_ten'] ?? 'Bản ghi').toString();
+              final titleRaw = VnEduV2ApiService.cleanApiText(
+                r['ten_lop'] ?? r['ten_lop_hoc'] ?? r['ten_mon'] ?? r['ten_mon_hoc'] ?? r['ho_ten'] ?? '',
+                maxLen: 80,
+              );
+              final title = titleRaw.isNotEmpty ? titleRaw : 'Bản ghi';
+              final mon = VnEduV2ApiService.cleanApiText(r['ten_mon'] ?? r['ten_mon_hoc'] ?? '', maxLen: 50);
+              final tyLe = VnEduV2ApiService.cleanApiText(r['ty_le'] ?? r['ti_le'] ?? r['phan_tram'] ?? '', maxLen: 24);
+              final soDiem = VnEduV2ApiService.cleanApiText(r['so_diem'] ?? r['da_nhap'] ?? '', maxLen: 24);
+              final chuaNhap = VnEduV2ApiService.cleanApiText(r['chua_nhap'] ?? r['so_cot_thieu'] ?? '', maxLen: 24);
               final sub = [
-                if (r['ten_mon'] != null) 'Môn ${r['ten_mon']}',
-                if (r['ty_le'] != null) 'Tỷ lệ: ${r['ty_le']}',
-                if (r['so_diem'] != null) 'Điểm: ${r['so_diem']}',
+                if (mon.isNotEmpty && mon != title) 'Môn $mon',
+                if (tyLe.isNotEmpty) 'Tỷ lệ: $tyLe',
+                if (soDiem.isNotEmpty) 'Đã nhập: $soDiem',
+                if (chuaNhap.isNotEmpty && chuaNhap != '0') 'Thiếu: $chuaNhap',
               ].join(' • ');
               return Card(
                 margin: const EdgeInsets.only(bottom: 7),
                 child: ListTile(
                   dense: true,
                   leading: Icon(Icons.analytics_outlined, color: accent),
-                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: sub.isEmpty ? null : Text(sub),
+                  title: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: sub.isEmpty
+                      ? null
+                      : Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ),
               );
             }),
@@ -857,19 +873,35 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             const Text('Giám sát tiến độ nhập điểm theo GV', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
             const SizedBox(height: 6),
             ..._gsDiemGv.take(25).map((r) {
-              final name = (r['ho_ten'] ?? r['ten_gv'] ?? 'Giáo viên').toString();
+              final nameRaw = VnEduV2ApiService.cleanApiText(
+                r['ho_ten'] ?? r['ten_gv'] ?? r['giao_vien'] ?? '',
+                maxLen: 70,
+              );
+              final name = nameRaw.isNotEmpty ? nameRaw : 'Giáo viên';
+              final lop = VnEduV2ApiService.cleanApiText(r['ten_lop'] ?? r['ten_lop_hoc'] ?? '', maxLen: 36);
+              final mon = VnEduV2ApiService.cleanApiText(r['ten_mon'] ?? r['ten_mon_hoc'] ?? '', maxLen: 44);
+              final stt = VnEduV2ApiService.cleanApiText(r['trang_thai'] ?? r['tinh_trang'] ?? '', maxLen: 44);
+              final thieu = VnEduV2ApiService.cleanApiText(r['so_cot_thieu'] ?? r['chua_nhap'] ?? '', maxLen: 20);
               final sub = [
-                if (r['ten_lop'] != null) 'Lớp ${r['ten_lop']}',
-                if (r['ten_mon'] != null) 'Môn ${r['ten_mon']}',
-                if (r['trang_thai'] != null) '${r['trang_thai']}',
+                if (lop.isNotEmpty) 'Lớp $lop',
+                if (mon.isNotEmpty) 'Môn $mon',
+                if (stt.isNotEmpty) stt,
+                if (thieu.isNotEmpty && thieu != '0') 'Thiếu $thieu',
               ].join(' • ');
               return Card(
                 margin: const EdgeInsets.only(bottom: 7),
                 child: ListTile(
                   dense: true,
                   leading: const Icon(Icons.person_search_rounded, color: Colors.orange),
-                  title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: sub.isEmpty ? null : Text(sub),
+                  title: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: sub.isEmpty
+                      ? null
+                      : Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ),
               );
             }),

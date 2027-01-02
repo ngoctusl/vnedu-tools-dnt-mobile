@@ -1109,7 +1109,7 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
                   runSpacing: 6,
                   children: [
                     ..._thiDuaPresets.map((p) {
-                      final delta = p['delta'] as int;
+                      final delta = (p['delta'] as num?)?.toInt() ?? 0;
                       final color = delta > 0 ? Colors.green : Colors.red;
                       return ActionChip(
                         label: Text(
