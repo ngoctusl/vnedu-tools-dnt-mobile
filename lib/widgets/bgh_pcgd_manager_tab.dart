@@ -253,6 +253,7 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
 
   Future<void> _loadMatrix({bool force = false}) async {
     if (_loading) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loading = true;
       _error = null;
@@ -269,6 +270,7 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
     bool anyOk = false;
     String lastErr = '';
 
+    try {
     for (final cap in caps) {
       final res = await VnEduV2ApiService.fetchBghPcgdMatrix(
         controller,
@@ -276,7 +278,10 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
         capHoc: cap,
         force: force,
       );
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) {
+        if (mounted && _loading) setState(() => _loading = false);
+        return;
+      }
       if (res['sessionExpired'] == true) {
         setState(() {
           _loading = false;
@@ -443,6 +448,18 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
         _toGvId = null;
       }
     });
+    } catch (e) {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loading = false;
+          _error = 'Lỗi tải ma trận PCGD: $e';
+        });
+      }
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
+    }
   }
 
   List<String> get _availableKhois {

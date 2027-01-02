@@ -333,8 +333,11 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   }
 
   Widget _buildAuditTab(ColorScheme cs, bool isDark, Color accent) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
+    return RefreshIndicator(
+      onRefresh: () => _loadGradeAudit(force: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 88),
       children: [
         Card(
           child: Padding(
@@ -460,6 +463,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
             );
           }),
       ],
+      ),
     );
   }
 
@@ -915,7 +919,10 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                 const SizedBox(height: 8),
                 if (_savedSheets.isNotEmpty) ...[
                   DropdownButtonFormField<String>(
-                    value: _selectedSheetKey,
+                    value: (_selectedSheetKey == '__ALL__' ||
+                            _savedSheets.any((sh) => sh.storageKey == _selectedSheetKey))
+                        ? _selectedSheetKey
+                        : '__ALL__',
                     decoration: const InputDecoration(
                       labelText: 'Phạm vi phân tích (từ Sổ điểm GV đã đồng bộ)',
                       border: OutlineInputBorder(),

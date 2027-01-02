@@ -4899,7 +4899,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: DropdownButtonFormField<String>(
-                  value: _reviewGvId,
+                  value: (_reviewGvId == '0' ||
+                          _teachersWithGa.any((t) => (t['gv_id'] ?? '0').toString() == _reviewGvId))
+                      ? _reviewGvId
+                      : '0',
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Giáo viên',
