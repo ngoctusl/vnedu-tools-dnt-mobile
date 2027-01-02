@@ -1547,51 +1547,61 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+              : RefreshIndicator(
+                  onRefresh: _loadList,
+                  child: _error != null
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(24, 48, 24, 88),
                           children: [
-                            Text(
-                              _error!,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: cs.onSurfaceVariant),
-                            ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              alignment: WrapAlignment.center,
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                FilledButton.icon(
-                                  onPressed: _loadList,
-                                  icon: const Icon(Icons.refresh_rounded),
-                                  label: const Text('Thử lại'),
+                                Text(
+                                  _error!,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: cs.onSurfaceVariant),
                                 ),
-                                OutlinedButton.icon(
-                                  onPressed: widget.onOpenVnEduWeb,
-                                  icon: const Icon(Icons.language_rounded),
-                                  label: const Text('Mở tab vnEdu'),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    FilledButton.icon(
+                                      onPressed: _loadList,
+                                      icon: const Icon(Icons.refresh_rounded),
+                                      label: const Text('Thử lại'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: widget.onOpenVnEduWeb,
+                                      icon: const Icon(Icons.language_rounded),
+                                      label: const Text('Mở tab vnEdu'),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
                           ],
-                        ),
-                      ),
-                    )
-                  : _items.isEmpty
-                      ? Center(
-                          child: Text(
-                            _trangThaiKy == 1
-                                ? 'Không có hồ sơ nào chưa ký.'
-                                : 'Không có hồ sơ nào đã ký.',
-                            style: TextStyle(color: cs.onSurfaceVariant),
-                          ),
                         )
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+                      : _items.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(24, 80, 24, 88),
+                              children: [
+                                Center(
+                                  child: Text(
+                                    _trangThaiKy == 1
+                                        ? 'Không có hồ sơ nào chưa ký.'
+                                        : 'Không có hồ sơ nào đã ký.',
+                                    style: TextStyle(color: cs.onSurfaceVariant),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : ListView.builder(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
                           itemCount: _items.length,
                           itemBuilder: (ctx, i) {
                             final m = _items[i];
@@ -1743,6 +1753,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                             );
                           },
                         ),
+                ),
         ),
 
         if (_trangThaiKy == 1 && _selectedIds.isNotEmpty && !_signing)

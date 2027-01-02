@@ -13,6 +13,8 @@ final InAppLocalhostServer localExtensionServer = InAppLocalhostServer(
   documentRoot: 'assets/extension',
 );
 
+final GlobalKey<NavigatorState> appRootNavigatorKey = GlobalKey<NavigatorState>();
+
 final ValueNotifier<ThemeMode> appThemeModeNotifier =
     ValueNotifier<ThemeMode>(ThemeMode.system);
 
@@ -666,7 +668,15 @@ class VnEduToolsApp extends StatelessWidget {
                   valueListenable: appFontScaleNotifier,
                   builder: (context, fontScale, _) {
                     final safeScale = fontScale.clamp(0.85, 1.30);
+                    AppSharedDataStore.instance.onDismissModalsForSessionSwitch ??= () {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      final nav = appRootNavigatorKey.currentState;
+                      if (nav != null && nav.canPop()) {
+                        nav.popUntil((route) => route.isFirst);
+                      }
+                    };
                     return MaterialApp(
+                      navigatorKey: appRootNavigatorKey,
                       title: 'VnEdu Tools - DNT',
                       debugShowCheckedModeBanner: false,
                       themeMode: mode,
@@ -674,11 +684,15 @@ class VnEduToolsApp extends StatelessWidget {
                       darkTheme: _buildDarkTheme(spec),
                       builder: (context, child) {
                         final mq = MediaQuery.of(context);
-                        return MediaQuery(
-                          data: mq.copyWith(
-                            textScaler: TextScaler.linear(safeScale),
+                        return GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+                          child: MediaQuery(
+                            data: mq.copyWith(
+                              textScaler: TextScaler.linear(safeScale),
+                            ),
+                            child: child ?? const SizedBox.shrink(),
                           ),
-                          child: child ?? const SizedBox.shrink(),
                         );
                       },
                       home: const HomeShellScreen(),

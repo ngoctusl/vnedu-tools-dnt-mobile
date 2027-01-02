@@ -1650,9 +1650,16 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
             child: _loadingTree && _rootFolders.isEmpty
                 ? const Center(child: CircularProgressIndicator())
                 : _treeError != null && _rootFolders.isEmpty
-                    ? _buildEmptyError(_treeError!, onRetry: () => _loadFolderTree(force: true))
+                    ? SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 48, 12, 88),
+                          child: _buildEmptyError(_treeError!, onRetry: () => _loadFolderTree(force: true)),
+                        ),
+                      )
                     : ListView(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
                         children: [
                           if (_treeError != null) ...[
                             Container(

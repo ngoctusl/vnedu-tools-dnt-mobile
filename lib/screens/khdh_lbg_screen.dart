@@ -1635,9 +1635,11 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                     byNum.putIfAbsent(n, () => 'Tuần $n');
                                   }
                                   final sortedNums = byNum.keys.toList()..sort();
-                                  final safeVal = byNum.containsKey(targetWeekNum)
-                                      ? targetWeekNum
-                                      : sortedNums.first;
+                                  final safeVal = sortedNums.isEmpty
+                                      ? 1
+                                      : (byNum.containsKey(targetWeekNum)
+                                          ? targetWeekNum
+                                          : sortedNums.first);
                                   return DropdownButtonFormField<int>(
                                     value: safeVal,
                                     isExpanded: true,
@@ -2001,14 +2003,14 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                           ),
                         ),
                         DropdownButton<int>(
-                          value: filterTuan,
+                          value: (filterTuan >= 0 && filterTuan <= 38) ? filterTuan : 0,
                           underline: const SizedBox.shrink(),
                           items: [
                             const DropdownMenuItem(
                               value: 0,
                               child: Text('Tất cả tuần'),
                             ),
-                            ...List.generate(35, (i) => i + 1).map(
+                            ...List.generate(38, (i) => i + 1).map(
                               (n) => DropdownMenuItem(
                                 value: n,
                                 child: Text('Tuần $n'),

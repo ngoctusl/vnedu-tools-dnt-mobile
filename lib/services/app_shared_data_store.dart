@@ -173,12 +173,16 @@ class AppSharedDataStore extends ChangeNotifier {
   /// Hook đồng bộ để SharedSyncHubService xóa sạch state tạm ngay khi đổi phiên.
   VoidCallback? onSessionEpochBumped;
 
+  /// Hook tự hạ bàn phím & đóng mọi BottomSheet/Dialog đang mở khi đổi phiên.
+  VoidCallback? onDismissModalsForSessionSwitch;
+
   int _sessionEpoch = 0;
   int get sessionEpoch => _sessionEpoch;
   int bumpSessionEpoch() {
     _sessionEpoch++;
     VnEduV2ApiService.clearDartInflight();
     onSessionEpochBumped?.call();
+    onDismissModalsForSessionSwitch?.call();
     notifyListeners();
     return _sessionEpoch;
   }
@@ -190,6 +194,7 @@ class AppSharedDataStore extends ChangeNotifier {
     _sessionEpoch++;
     VnEduV2ApiService.clearDartInflight();
     onSessionEpochBumped?.call();
+    onDismissModalsForSessionSwitch?.call();
     _prefsLoaded = false;
     _syncing = false;
     _morningSyncing = false;
