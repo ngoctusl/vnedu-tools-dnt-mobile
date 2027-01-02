@@ -1242,13 +1242,24 @@ return { ok: true, base64: arrayBufferToBase64(buf), bytes: buf.byteLength, cont
       }
       final bytes = base64Decode(b64);
       final dir = await getTemporaryDirectory();
+      final cacheDir = Directory('${dir.path}/dnt_hoso_cache');
+      if (!await cacheDir.exists()) {
+        await cacheDir.create(recursive: true);
+      }
       final safeName = fileName
           .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
       final finalName = safeName.isNotEmpty ? safeName : 'hoso_$fileId.pdf';
-      final file = File('${dir.path}/$finalName');
-      await file.writeAsBytes(bytes, flush: true);
+      final file = File('${cacheDir.path}/$finalName');
+      await SafeLocalStorage.writeAtomicBytes(file, bytes);
+      unawaited(
+        SafeLocalStorage.pruneCacheDirectory(
+          cacheDir,
+          maxFiles: 40,
+          maxAge: const Duration(days: 7),
+        ).catchError((_) => 0),
+      );
       return {
         'ok': true,
         'path': file.path,

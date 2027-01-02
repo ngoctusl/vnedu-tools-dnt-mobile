@@ -706,8 +706,11 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
       return true;
     }).toList();
 
-    return ListView(
-      padding: const EdgeInsets.all(14),
+    return RefreshIndicator(
+      onRefresh: () => _loadHocBaAndCert(force: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 88),
       children: [
         Card(
           child: Padding(
@@ -898,6 +901,7 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
           ),
         ],
       ],
+      ),
     );
   }
 

@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'utils/safe_local_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -242,6 +246,18 @@ ThemeMode parseAppThemeMode(String mode) {
   }
 }
 
+
+Future<void> _pruneTempCachesOnStartup() async {
+  try {
+    final tmp = await getTemporaryDirectory();
+    await SafeLocalStorage.pruneCacheDirectory(
+      Directory('${tmp.path}/dnt_hoso_cache'),
+      maxFiles: 40,
+      maxAge: const Duration(days: 7),
+    );
+  } catch (_) {}
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -285,6 +301,8 @@ Future<void> main() async {
     debugPrint('Local extension server start error: $e');
     AutoActivityLogService.logError('Máy chủ nội bộ', e, st);
   }
+
+  unawaited(_pruneTempCachesOnStartup());
 
   runApp(const VnEduToolsApp());
 }

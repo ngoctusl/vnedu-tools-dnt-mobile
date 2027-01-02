@@ -725,8 +725,11 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   }
 
   Widget _buildMonitorTab(ColorScheme cs, bool isDark, Color accent) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
+    return RefreshIndicator(
+      onRefresh: () => _loadDashboard(force: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 88),
       children: [
         Card(
           child: Padding(
@@ -873,6 +876,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
           ],
         ],
       ],
+      ),
     );
   }
 
