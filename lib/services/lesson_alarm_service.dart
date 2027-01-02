@@ -10,6 +10,7 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'background_permission_service.dart';
 import 'offline_cache_service.dart';
+import '../utils/input_sanitizer.dart';
 import 'hidden_reminders_service.dart';
 
 class PeriodTimeRange {
@@ -697,13 +698,7 @@ class LessonAlarmService {
   }
 
   static DateTime? _parseDate(String dStr) {
-    final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(dStr.trim());
-    if (m == null) return null;
-    return DateTime(
-      int.parse(m.group(3)!),
-      int.parse(m.group(2)!),
-      int.parse(m.group(1)!),
-    );
+    return InputSanitizer.parseCalendarDate(dStr);
   }
 
   /// Kiểm tra một tiết chưa ký SĐB đã kết thúc giờ dạy hay chưa
@@ -1578,13 +1573,7 @@ class LessonAlarmService {
         DateTime(now.year, now.month, now.day).add(const Duration(days: 14));
 
     DateTime? parseVnDate(String raw) {
-      final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(raw.trim());
-      if (m == null) return null;
-      return DateTime(
-        int.parse(m.group(3)!),
-        int.parse(m.group(2)!),
-        int.parse(m.group(1)!),
-      );
+      return InputSanitizer.parseCalendarDate(raw);
     }
 
     final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);

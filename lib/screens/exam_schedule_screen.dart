@@ -939,7 +939,7 @@ class _ExamScheduleScreenState extends State<ExamScheduleScreen>
                     ),
                     const SizedBox(width: 8),
                     DropdownButton<String>(
-                      value: halfDay,
+                      value: (halfDay == 'Sáng' || halfDay == 'Chiều') ? halfDay : 'Sáng',
                       items: const [
                         DropdownMenuItem(value: 'Sáng', child: Text('Sáng')),
                         DropdownMenuItem(value: 'Chiều', child: Text('Chiều')),

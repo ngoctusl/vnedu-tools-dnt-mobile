@@ -727,7 +727,9 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: DropdownButtonFormField<int>(
-                  value: _selectedThu,
+                  value: (_selectedThu == 0 || (_selectedThu >= 2 && _selectedThu <= 7))
+                      ? _selectedThu
+                      : 0,
                   isExpanded: true,
                   dropdownColor: cardBg,
                   style: TextStyle(

@@ -8107,7 +8107,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           Expanded(
             flex: 24,
             child: DropdownButtonFormField<String>(
-              value: _selectedSemester,
+              value: const ['HK1', 'HK2', 'CN'].contains(_selectedSemester)
+                  ? _selectedSemester
+                  : 'HK1',
               isExpanded: true,
               iconSize: 18,
               dropdownColor: cardBg,
@@ -8296,7 +8298,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   Expanded(
                     flex: 24,
                     child: DropdownButtonFormField<String>(
-                      value: _selectedSemester,
+                      value: const ['HK1', 'HK2', 'CN'].contains(_selectedSemester)
+                          ? _selectedSemester
+                          : 'HK1',
                       isExpanded: true,
                       iconSize: 18,
                       dropdownColor: cardBg,
