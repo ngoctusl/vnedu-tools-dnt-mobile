@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'app_shared_data_store.dart';
 import 'vnedu_v2_api_service.dart';
+import '../utils/safe_local_storage.dart';
 
 /// Các cơ chế ký số hỗ trợ trên vnEdu Hồ sơ giáo dục (`app.kyso.serv.*`)
 enum KySoProvider {
@@ -464,15 +465,18 @@ class HoSoGiaoDucService {
     return current;
   }
 
-  /// Nạp nhanh cây thư mục đã lưu riêng cho năm học; nếu JSON cache hỏng sẽ tự xóa để tải lại từ mạng.
+  /// Nạp nhanh cây thư mục đã lưu theo schema version + TTL 7 ngày; nếu hỏng/lệch schema sẽ tự xóa.
   static Future<List<HoSoFolder>> loadCachedFolderTree({String? namHoc}) async {
     final year = resolveAppNamHoc(override: namHoc);
     final key = '$_prefTreeCachePrefix$year';
     final sp = await SharedPreferences.getInstance();
     try {
-      final raw = sp.getString(key);
-      if (raw == null || raw.trim().isEmpty) return [];
-      final decoded = jsonDecode(raw);
+      final decoded = await SafeLocalStorage.readVersionedJson(
+        sp,
+        key,
+        maxAge: const Duration(days: 7),
+      );
+      if (decoded == null) return [];
       return _parseFolderList(decoded, parentPath: '');
     } catch (_) {
       try {
@@ -486,7 +490,11 @@ class HoSoGiaoDucService {
     try {
       if (rawTree == null) return;
       final sp = await SharedPreferences.getInstance();
-      await sp.setString('$_prefTreeCachePrefix$year', jsonEncode(rawTree));
+      await SafeLocalStorage.writeVersionedJson(
+        sp,
+        '$_prefTreeCachePrefix$year',
+        rawTree,
+      );
     } catch (_) {}
   }
 

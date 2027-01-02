@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/app_shared_data_store.dart';
 import '../services/background_permission_service.dart';
 import '../services/auto_activity_log_service.dart';
+import '../models/kyso_sign_dto.dart';
 
 class KySoSoDiemScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(
@@ -341,9 +342,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         if (rawItems is List) {
           for (final e in rawItems.whereType<Map>()) {
             final row = Map<String, dynamic>.from(e);
-            final dedupeKey = '$role:${row['id'] ?? row['file_id'] ?? row['ma_file'] ?? row.hashCode}';
+            final dto = KySoFileDto.fromMap(row, defaultRole: role);
+            final dedupeKey = dto.id.isNotEmpty ? dto.uniqueKey : '$role:${row.hashCode}';
             if (seenIds.add(dedupeKey)) {
-              row['__dnt_role'] = role;
+              row['__dnt_role'] = dto.role;
               combined.add(row);
             }
           }
