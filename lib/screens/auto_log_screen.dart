@@ -37,12 +37,19 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final items = await AutoActivityLogService.loadLogs();
-    if (!mounted) return;
-    setState(() {
-      _logs = items;
-      _loading = false;
-    });
+    try {
+      final items = await AutoActivityLogService.loadLogs();
+      if (!mounted) return;
+      setState(() {
+        _logs = items;
+      });
+    } catch (_) {
+      // Bỏ qua lỗi đọc log cục bộ để không treo màn hình
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
+    }
   }
 
   Future<void> _confirmClearAll() async {

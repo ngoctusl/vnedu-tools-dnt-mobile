@@ -257,6 +257,7 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
 
   Future<void> _loadData({bool force = false}) async {
     if (_loading) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loading = true;
       _error = null;
@@ -274,6 +275,7 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
     String smartCaMsg = '';
     String lastErr = '';
 
+    try {
     for (final cap in capsToFetch) {
       final res = await VnEduV2ApiService.fetchBghBatchTransferData(
         controller,
@@ -282,7 +284,10 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
         tuan: _selectedTuan,
         force: force,
       );
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) {
+        if (mounted && _loading) setState(() => _loading = false);
+        return;
+      }
       if (res['sessionExpired'] == true) {
         setState(() {
           _loading = false;
@@ -462,6 +467,18 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
         ..clear()
         ..addAll(sortedTeachers.map((e) => '${e.capHoc}|${e.gvId}'));
     });
+    } catch (e) {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loading = false;
+          _error = 'Lỗi tải dữ liệu chuyển ký hàng loạt: $e';
+        });
+      }
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
+    }
   }
 
   List<String> get _availableKhois {

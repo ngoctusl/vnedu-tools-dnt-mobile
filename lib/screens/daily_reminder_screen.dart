@@ -83,21 +83,29 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
   }
 
   Future<void> _load() async {
-    final s = await DailyReminderService.instance.loadSettings();
-    final perm = await BackgroundPermissionService.instance.checkStatus();
-    if (!mounted) return;
-    final upcoming = DailyReminderService.instance.computeUpcomingReminders(
-      settings: s,
-      bellSettings: widget.bellSettings,
-      data: widget.data,
-    );
-    _syncRepeatIntervalText(s.repeatIntervalMinutes);
-    setState(() {
-      _settings = s;
-      _permStatus = perm;
-      _scheduledCount = s.enabled ? upcoming.length : 0;
-      _loading = false;
-    });
+    try {
+      final s = await DailyReminderService.instance.loadSettings();
+      final perm = await BackgroundPermissionService.instance.checkStatus();
+      if (!mounted) return;
+      final upcoming = DailyReminderService.instance.computeUpcomingReminders(
+        settings: s,
+        bellSettings: widget.bellSettings,
+        data: widget.data,
+      );
+      _syncRepeatIntervalText(s.repeatIntervalMinutes);
+      setState(() {
+        _settings = s;
+        _permStatus = perm;
+        _scheduledCount = s.enabled ? upcoming.length : 0;
+        _loading = false;
+      });
+    } catch (_) {
+      // Đảm bảo không treo trạng thái tải nếu dữ liệu nhắc nhở cục bộ lỗi
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
+    }
   }
 
   Future<void> _update(DailyReminderSettings next, {String? toast}) async {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_shared_data_store.dart';
 
 class _StaffSalaryProfile {
   final String gvId;
@@ -445,6 +446,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
 
   Future<void> _syncFromVnEdu({required bool force}) async {
     if (_loading) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loading = true;
       _error = null;
@@ -454,7 +456,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         'MOBILE_FETCH_STAFF_PROFILES',
         {'force': force},
       );
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
       if (res['ok'] == true) {
         _applyPayload(res);
         final prefs = await SharedPreferences.getInstance();
@@ -483,11 +485,16 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         });
       }
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Lỗi kết nối vnEdu: $e';
-      });
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loading = false;
+          _error = 'Lỗi kết nối vnEdu: $e';
+        });
+      }
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
     }
   }
 
