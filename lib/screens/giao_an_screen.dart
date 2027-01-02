@@ -2793,7 +2793,9 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DropdownButtonFormField<String>(
-                      value: selectedMonId,
+                      value: _monHocs.any((m) => m['id'].toString() == selectedMonId)
+                          ? selectedMonId
+                          : (_monHocs.isNotEmpty ? _monHocs.first['id'].toString() : null),
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Môn học',
@@ -2812,7 +2814,9 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      value: selectedKhoiId,
+                      value: _khoiHocs.any((k) => k['id'].toString() == selectedKhoiId)
+                          ? selectedKhoiId
+                          : (_khoiHocs.isNotEmpty ? _khoiHocs.first['id'].toString() : null),
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Khối',
@@ -4567,7 +4571,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
             child: Row(
               children: [
                 DropdownButton<String>(
-                  value: _khoiFilterMine,
+                  value: (_khoiFilterMine == '0' ||
+                          _khoiHocs.any((k) => k['id'].toString() == _khoiFilterMine))
+                      ? _khoiFilterMine
+                      : '0',
                   underline: const SizedBox.shrink(),
                   isDense: true,
                   items: [
@@ -4582,7 +4589,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                 ),
                 const SizedBox(width: 10),
                 DropdownButton<String>(
-                  value: _tuanFilterMine,
+                  value: (_tuanFilterMine == '0' ||
+                          _tuanHocs.any((t) => t['tuan'].toString() == _tuanFilterMine))
+                      ? _tuanFilterMine
+                      : '0',
                   underline: const SizedBox.shrink(),
                   isDense: true,
                   items: [

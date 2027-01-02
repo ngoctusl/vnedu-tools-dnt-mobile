@@ -474,7 +474,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<int>(
-                            value: _store.hocKy,
+                            value: (_store.hocKy == 1 || _store.hocKy == 2) ? _store.hocKy : 1,
                             isExpanded: true,
                             isDense: true,
                             items: const [
@@ -498,7 +498,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<int>(
-                            value: _store.capHoc,
+                            value: (_store.capHoc >= 1 && _store.capHoc <= 3) ? _store.capHoc : 2,
                             isExpanded: true,
                             isDense: true,
                             items: const [
@@ -554,13 +554,13 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<int>(
-                            value: _store.denTuan.clamp(_store.tuTuan, 37),
+                            value: _store.denTuan.clamp(_store.tuTuan.clamp(1, 37), 37),
                             isExpanded: true,
                             isDense: true,
                             items: List.generate(
-                              37 - _store.tuTuan + 1,
+                              37 - _store.tuTuan.clamp(1, 37) + 1,
                               (i) {
-                                final w = _store.tuTuan + i;
+                                final w = _store.tuTuan.clamp(1, 37) + i;
                                 return DropdownMenuItem(value: w, child: Text('Tuần $w'));
                               },
                             ),

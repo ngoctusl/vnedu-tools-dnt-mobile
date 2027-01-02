@@ -1554,7 +1554,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          value: widget.bellSettings.periodMinutes,
+                          value: const [35, 40, 45, 50].contains(widget.bellSettings.periodMinutes)
+                              ? widget.bellSettings.periodMinutes
+                              : 45,
                           isDense: true,
                           isExpanded: true,
                           decoration: const InputDecoration(
@@ -1578,7 +1580,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          value: widget.bellSettings.shortBreakMinutes,
+                          value: const [0, 5, 10].contains(widget.bellSettings.shortBreakMinutes)
+                              ? widget.bellSettings.shortBreakMinutes
+                              : 5,
                           isDense: true,
                           isExpanded: true,
                           decoration: const InputDecoration(
@@ -1603,7 +1607,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          value: widget.bellSettings.longBreakMinutes,
+                          value: const [10, 15, 20, 25, 30].contains(widget.bellSettings.longBreakMinutes)
+                              ? widget.bellSettings.longBreakMinutes
+                              : 15,
                           isDense: true,
                           isExpanded: true,
                           decoration: const InputDecoration(
@@ -3609,7 +3615,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.069)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.070)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
