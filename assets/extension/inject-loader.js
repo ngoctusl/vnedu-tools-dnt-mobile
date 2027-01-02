@@ -2617,25 +2617,36 @@
         let missingTransferWeeks = [];
         if (folderId && maxBghWeek > 0) {
             try {
-                const fQs = new URLSearchParams({
-                    call: 'app.kyso.serv.file.getList',
-                    _dc: String(Date.now()),
-                    my_user_id: String(uid),
-                    app_nam_hoc: year,
-                    my_token: token,
-                    folder_id: folderId,
-                    page: '1',
-                    start: '0',
-                    limit: '500'
-                });
-                const fResp = await fetch(`${origin}/v5/?${fQs.toString()}`, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                });
-                if (fResp.ok) {
+                const fRows = [];
+                const pageLimit = 500;
+                let fRespOk = false;
+                for (let pg = 1; pg <= 6; pg++) {
+                    const fQs = new URLSearchParams({
+                        call: 'app.kyso.serv.file.getList',
+                        _dc: String(Date.now()),
+                        my_user_id: String(uid),
+                        app_nam_hoc: year,
+                        my_token: token,
+                        folder_id: folderId,
+                        page: String(pg),
+                        start: String((pg - 1) * pageLimit),
+                        limit: String(pageLimit)
+                    });
+                    const fResp = await fetch(`${origin}/v5/?${fQs.toString()}`, {
+                        method: 'GET',
+                        credentials: 'include',
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    });
+                    if (!fResp.ok) break;
+                    fRespOk = true;
                     const fj = await fResp.json();
-                    const fRows = Array.isArray(fj) ? fj : (Array.isArray(fj?.data) ? fj.data : (Array.isArray(fj?.aRoot) ? fj.aRoot : []));
+                    const pageRows = Array.isArray(fj) ? fj : (Array.isArray(fj?.data) ? fj.data : (Array.isArray(fj?.aRoot) ? fj.aRoot : []));
+                    if (!pageRows.length) break;
+                    fRows.push(...pageRows);
+                    const fTotal = Number(fj?.total ?? fj?.totalCount ?? 0);
+                    if (pageRows.length < pageLimit || (fTotal > 0 && fRows.length >= fTotal)) break;
+                }
+                if (fRespOk) {
                     const foundWeeks = new Set();
                     for (const r of fRows) {
                         const nm = String(r?.ten_file || r?.file_name || r?.name || r?.ten || r?.title || '');
@@ -2716,26 +2727,38 @@
         };
 
         const fetchList = async () => {
-            const qs = new URLSearchParams({
-                call: 'app.kyso.serv.file.getList',
-                _dc: String(Date.now()),
-                my_user_id: String(uid),
-                app_nam_hoc: year,
-                my_token: token,
-                folder_id: folderId,
-                page: '1',
-                start: '0',
-                limit: '500'
-            });
-            const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
-                method: 'GET',
-                credentials: 'include',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            });
-            if (!resp.ok) throw new Error(`Lỗi HTTP ${resp.status} khi tải danh sách hồ sơ.`);
-            const j = await resp.json();
-            const rows = extractRows(j);
-            return { rows, total: j?.total ?? j?.totalCount ?? rows.length };
+            const allRows = [];
+            const pageLimit = 500;
+            let total = 0;
+            for (let pg = 1; pg <= 6; pg++) {
+                const qs = new URLSearchParams({
+                    call: 'app.kyso.serv.file.getList',
+                    _dc: String(Date.now()),
+                    my_user_id: String(uid),
+                    app_nam_hoc: year,
+                    my_token: token,
+                    folder_id: folderId,
+                    page: String(pg),
+                    start: String((pg - 1) * pageLimit),
+                    limit: String(pageLimit)
+                });
+                const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                    method: 'GET',
+                    credentials: 'include',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!resp.ok) {
+                    if (pg === 1) throw new Error(`Lỗi HTTP ${resp.status} khi tải danh sách hồ sơ.`);
+                    break;
+                }
+                const j = await resp.json();
+                const pageRows = extractRows(j);
+                if (!pageRows.length) break;
+                allRows.push(...pageRows);
+                total = Number(j?.total ?? j?.totalCount ?? 0) || allRows.length;
+                if (pageRows.length < pageLimit || allRows.length >= total) break;
+            }
+            return { rows: allRows, total: total || allRows.length };
         };
 
         const fetchFileHistory = async (fileId) => {

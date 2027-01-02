@@ -1505,29 +1505,40 @@
     const lopHocId = String(payload.lopHocId || payload.lop_hoc_id || '0').trim();
     if (!id) return { ok: false, error: 'Thiếu ID hồ sơ.' };
 
-    const qs = new URLSearchParams({
-      call: 'app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu',
-      _dc: String(Date.now()),
-      my_user_id: String(uid || ''),
-      app_nam_hoc: year,
-      my_token: token,
-      id,
-      lop_hoc_id: lopHocId,
-      page: '1',
-      start: '0',
-      limit: '500',
-    });
-    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    });
-    const txt = await resp.text();
-    let json = null;
-    try { json = JSON.parse(txt); } catch (_) {}
-    if (!resp.ok || !json) {
-      return { ok: false, error: `Không kiểm tra được GV môn phụ (HTTP ${resp.status}).` };
+    const items = [];
+    const pageLimit = 500;
+    for (let pg = 1; pg <= 5; pg++) {
+      const qs = new URLSearchParams({
+        call: 'app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu',
+        _dc: String(Date.now()),
+        my_user_id: String(uid || ''),
+        app_nam_hoc: year,
+        my_token: token,
+        id,
+        lop_hoc_id: lopHocId,
+        page: String(pg),
+        start: String((pg - 1) * pageLimit),
+        limit: String(pageLimit),
+      });
+      const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      const txt = await resp.text();
+      let json = null;
+      try { json = JSON.parse(txt); } catch (_) {}
+      if (!resp.ok || !json) {
+        if (pg === 1) {
+          return { ok: false, error: `Không kiểm tra được GV môn phụ (HTTP ${resp.status}).` };
+        }
+        break;
+      }
+      const pageItems = extractList(json);
+      if (!pageItems.length) break;
+      items.push(...pageItems);
+      const total = Number(json?.total ?? json?.totalCount ?? 0);
+      if (pageItems.length < pageLimit || (total > 0 && items.length >= total)) break;
     }
-    const items = extractList(json);
     let signedCount = 0;
     const unsignedSubjects = [];
     const unsignedTeachers = [];

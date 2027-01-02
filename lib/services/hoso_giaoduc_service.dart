@@ -834,28 +834,43 @@ return {
       controller,
       r'''
 const year = String(namHoc || '').trim();
-const start = Math.max(0, (Number(page) - 1) * Number(limit));
-const params = {
-  folder_id: String(folderId || ''),
-  thu_muc_id: String(folderId || ''),
-  id_thu_muc: String(folderId || ''),
-  app_nam_hoc: year,
-  nam_hoc: year,
-  page: Number(page) || 1,
-  start,
-  limit: Number(limit) || 100,
-};
-const r = await window.__v2Call('app.kyso.serv.file.getList', params, 'GET', 12000, { force: !!force, ttlMs: 30000 });
-if (r.sessionExpired) {
-  return { ok: false, sessionExpired: true, error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+const pageLimit = Number(limit) || 500;
+const firstPage = Number(page) || 1;
+const maxPages = firstPage === 1 ? 6 : 1;
+const allRows = [];
+let total = 0;
+for (let i = 0; i < maxPages; i++) {
+  const curPage = firstPage + i;
+  const start = Math.max(0, (curPage - 1) * pageLimit);
+  const params = {
+    folder_id: String(folderId || ''),
+    thu_muc_id: String(folderId || ''),
+    id_thu_muc: String(folderId || ''),
+    app_nam_hoc: year,
+    nam_hoc: year,
+    page: curPage,
+    start,
+    limit: pageLimit,
+  };
+  const r = await window.__v2Call('app.kyso.serv.file.getList', params, 'GET', 12000, { force: !!force, ttlMs: 30000 });
+  if (r.sessionExpired) {
+    return { ok: false, sessionExpired: true, error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+  }
+  if (!r.ok) {
+    if (i === 0) return { ok: false, files: [], total: 0, error: r.error || 'Không tải được danh sách file.' };
+    break;
+  }
+  const pageRows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
+  if (!pageRows.length) break;
+  allRows.push(...pageRows);
+  total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0) || allRows.length;
+  if (pageRows.length < pageLimit || allRows.length >= total) break;
 }
-const rows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
-const total = (r.data && (r.data.total || r.data.totalCount || r.data.count)) || rows.length;
 return {
-  ok: r.ok,
-  files: rows,
-  total: Number(total) || rows.length,
-  error: r.ok ? '' : (r.error || 'Không tải được danh sách file.'),
+  ok: true,
+  files: allRows,
+  total: total || allRows.length,
+  error: '',
 };
 ''',
       args: {
@@ -896,18 +911,33 @@ return {
       controller,
       r'''
 const year = String(namHoc || '').trim();
-const r = await window.__v2Call('app.kyso.serv.file.getListFileDaXoa', {
-  app_nam_hoc: year,
-  nam_hoc: year,
-  page: 1,
-  start: 0,
-  limit: 500,
-}, 'GET', 12000, { force: !!force, ttlMs: 30000 });
-const rows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
+const pageLimit = 500;
+const allRows = [];
+for (let pg = 1; pg <= 6; pg++) {
+  const r = await window.__v2Call('app.kyso.serv.file.getListFileDaXoa', {
+    app_nam_hoc: year,
+    nam_hoc: year,
+    page: pg,
+    start: (pg - 1) * pageLimit,
+    limit: pageLimit,
+  }, 'GET', 12000, { force: !!force, ttlMs: 30000 });
+  if (r.sessionExpired) {
+    return { ok: false, sessionExpired: true, files: [], error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+  }
+  if (!r.ok) {
+    if (pg === 1) return { ok: false, files: [], error: r.error || 'Không tải được thùng rác hồ sơ.' };
+    break;
+  }
+  const pageRows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
+  if (!pageRows.length) break;
+  allRows.push(...pageRows);
+  const total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0);
+  if (pageRows.length < pageLimit || (total > 0 && allRows.length >= total)) break;
+}
 return {
-  ok: r.ok,
-  files: rows,
-  error: r.ok ? '' : (r.error || 'Không tải được thùng rác hồ sơ.'),
+  ok: true,
+  files: allRows,
+  error: '',
 };
 ''',
       args: {'force': force, 'namHoc': effectiveNamHoc},
