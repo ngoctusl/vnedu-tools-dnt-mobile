@@ -86,8 +86,8 @@ const List<AppVipThemeSpec> kAppVipThemes = [
     lightCardBorder: Color(0xFFDCE6F2),
     darkPrimary: Color(0xFF38BDF8),
     darkSecondary: Color(0xFF10B981),
-    darkScaffold: Color(0xFF0F172A),
-    darkSurface: Color(0xFF1E293B),
+    darkScaffold: Color(0xFF0B0F19),
+    darkSurface: Color(0xFF121826),
     darkCardBorder: Color(0xFF334155),
     darkOnPrimary: Color(0xFF041C2C),
     badgeBgStart: Color(0xFF10B981),
@@ -336,6 +336,7 @@ class VnEduToolsApp extends StatelessWidget {
           elevation: 0,
           backgroundColor: primary,
           foregroundColor: onPrimary,
+          minimumSize: const Size(44, 48),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -348,6 +349,7 @@ class VnEduToolsApp extends StatelessWidget {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          minimumSize: const Size(44, 44),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           side: BorderSide(color: primary.withValues(alpha: 0.45)),
           foregroundColor: primary,
@@ -458,6 +460,14 @@ class VnEduToolsApp extends StatelessWidget {
       dialogTheme: const DialogThemeData(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Colors.white,

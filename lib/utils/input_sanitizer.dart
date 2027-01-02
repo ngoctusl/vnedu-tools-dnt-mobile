@@ -1,0 +1,144 @@
+/// Lớp chuẩn hóa đầu vào, kiểm tra biên số học/ngày tháng/tệp tin
+/// và chuẩn hóa cấu trúc phản hồi {ok, data, error} dùng chung toàn app.
+class ApiResult<T> {
+  final bool ok;
+  final T? data;
+  final String? error;
+
+  const ApiResult({required this.ok, this.data, this.error});
+
+  factory ApiResult.success(T data) => ApiResult<T>(ok: true, data: data);
+
+  factory ApiResult.failure(String message) =>
+      ApiResult<T>(ok: false, error: message.trim().isEmpty ? 'Đã xảy ra lỗi không xác định.' : message.trim());
+
+  Map<String, dynamic> toMap() => {
+        'ok': ok,
+        'data': data,
+        'error': error ?? '',
+      };
+}
+
+class InputSanitizer {
+  InputSanitizer._();
+
+  static final RegExp _controlChars = RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
+  static final RegExp _dmyPattern = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$');
+
+  /// Chuẩn hóa chuỗi nhập liệu: loại ký tự điều khiển và giới hạn độ dài.
+  /// Đặt [preserveLeadingIndent] = true cho ô soạn thảo cần giữ khoảng trắng đầu dòng.
+  static String sanitizeText(
+    String? raw, {
+    int maxLength = 1000,
+    bool preserveLeadingIndent = false,
+  }) {
+    if (raw == null) return '';
+    var cleaned = raw.replaceAll(_controlChars, '');
+    cleaned = preserveLeadingIndent ? cleaned.trimRight() : cleaned.trim();
+    if (maxLength > 0 && cleaned.length > maxLength) {
+      cleaned = cleaned.substring(0, maxLength);
+    }
+    return cleaned;
+  }
+
+  /// Parse số nguyên an toàn trong biên [min]..[max], chặn null/NaN.
+  static int? parseSafeInt(dynamic raw, {int? min, int? max}) {
+    if (raw == null) return null;
+    final parsed = raw is int ? raw : int.tryParse(raw.toString().trim());
+    if (parsed == null) return null;
+    if (min != null && parsed < min) return min;
+    if (max != null && parsed > max) return max;
+    return parsed;
+  }
+
+  /// Parse số thực an toàn, chặn NaN/Infinity và kẹp biên [min]..[max].
+  static double? parseSafeDouble(dynamic raw, {double? min, double? max}) {
+    if (raw == null) return null;
+    final normalized = raw is num
+        ? raw.toDouble()
+        : double.tryParse(raw.toString().trim().replaceAll(',', '.'));
+    if (normalized == null || normalized.isNaN || normalized.isInfinite) {
+      return null;
+    }
+    if (min != null && normalized < min) return min;
+    if (max != null && normalized > max) return max;
+    return normalized;
+  }
+
+  /// Phép chia an toàn chống chia cho 0 và không bao giờ trả NaN/Infinity.
+  static double safeDivide(num numerator, num denominator, {double fallback = 0.0}) {
+    if (denominator == 0 || denominator.isNaN || denominator.isInfinite) return fallback;
+    if (numerator.isNaN || numerator.isInfinite) return fallback;
+    final result = numerator / denominator;
+    return (result.isNaN || result.isInfinite) ? fallback : result;
+  }
+
+  /// Làm tròn số học theo đơn vị nguyên nhỏ nhất (chống sai số dấu phẩy động IEEE-754).
+  static double roundFixed(double value, {int decimals = 2}) {
+    if (value.isNaN || value.isInfinite) return 0.0;
+    int factor = 1;
+    for (int i = 0; i < decimals; i++) {
+      factor *= 10;
+    }
+    return (value * factor).round() / factor;
+  }
+
+  /// Chuyển đổi ngày tháng nội bộ sang ISO-8601 UTC.
+  static String toIsoUtc(DateTime dt) => dt.toUtc().toIso8601String();
+
+  /// Bộ phân tích ngày tháng tương thích ngược (ISO-8601, timestamp ms, dd/MM/yyyy).
+  static DateTime? parseDateCompat(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) return raw.toUtc();
+    if (raw is int) {
+      if (raw <= 0) return null;
+      return DateTime.fromMillisecondsSinceEpoch(raw, isUtc: true);
+    }
+    final text = raw.toString().trim();
+    if (text.isEmpty) return null;
+    final iso = DateTime.tryParse(text);
+    if (iso != null) return iso.toUtc();
+    final dmy = _dmyPattern.firstMatch(text);
+    if (dmy != null) {
+      final d = int.tryParse(dmy.group(1)!);
+      final m = int.tryParse(dmy.group(2)!);
+      final y = int.tryParse(dmy.group(3)!);
+      if (d != null && m != null && y != null && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return DateTime.utc(y, m, d);
+      }
+    }
+    return null;
+  }
+
+  /// Kiểm tra khoảng ngày hợp lệ (chặn ngày bắt đầu lớn hơn ngày kết thúc).
+  static ApiResult<bool> validateDateRange(DateTime? start, DateTime? end) {
+    if (start == null || end == null) {
+      return ApiResult.failure('Thiếu ngày bắt đầu hoặc ngày kết thúc.');
+    }
+    if (start.toUtc().isAfter(end.toUtc())) {
+      return ApiResult.failure('Ngày bắt đầu không được lớn hơn ngày kết thúc.');
+    }
+    return ApiResult.success(true);
+  }
+
+  /// Kiểm tra dung lượng & định dạng tệp trước khi đọc/tải lên để chống crash.
+  static ApiResult<bool> validateFile({
+    required int sizeBytes,
+    required String fileName,
+    int maxBytes = 25 * 1024 * 1024,
+    Set<String>? allowedExtensions,
+  }) {
+    if (sizeBytes < 0 || sizeBytes > maxBytes) {
+      final maxMb = roundFixed(maxBytes / (1024 * 1024), decimals: 1);
+      return ApiResult.failure('Dung lượng tệp vượt quá giới hạn ${maxMb}MB.');
+    }
+    if (allowedExtensions != null && allowedExtensions.isNotEmpty) {
+      final dot = fileName.lastIndexOf('.');
+      final ext = dot >= 0 ? fileName.substring(dot + 1).toLowerCase().trim() : '';
+      if (!allowedExtensions.contains(ext)) {
+        return ApiResult.failure('Định dạng tệp .$ext chưa được hỗ trợ.');
+      }
+    }
+    return ApiResult.success(true);
+  }
+}

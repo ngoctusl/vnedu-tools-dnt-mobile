@@ -609,7 +609,7 @@
                     cuoi_cap: '0',
                     page: '1',
                     start: '0',
-                    limit: '100'
+                    limit: '500'
                 }).toString();
                 return safeFetchJsonArr(`${origin}/v5/?${qs}`);
             };
@@ -647,7 +647,7 @@
                     diem_truong_id: '0',
                     page: '1',
                     start: '0',
-                    limit: '100'
+                    limit: '500'
                 }).toString();
                 rawList = await safeFetchJsonArr(`${origin}/v5/?${sdbQs}`);
             }

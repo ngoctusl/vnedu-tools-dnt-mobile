@@ -42,6 +42,29 @@ class SharedSyncHubService {
   final Map<String, Future<Map<String, dynamic>>> _inFlight = {};
   final Map<String, Future<dynamic>> _rawInFlight = {};
   final Map<String, DateTime> _rawFreshUntil = {};
+  final Map<String, Map<String, dynamic>> _toolNamespaces = {};
+
+  /// Lưu trạng thái tạm cô lập theo namespace riêng của từng tiện ích.
+  void setToolState(String namespace, String key, dynamic value) {
+    final ns = _toolNamespaces.putIfAbsent(namespace, () => <String, dynamic>{});
+    ns[key] = value;
+  }
+
+  T? getToolState<T>(String namespace, String key) {
+    final val = _toolNamespaces[namespace]?[key];
+    return val is T ? val : null;
+  }
+
+  /// Reset sạch trạng thái tạm của 1 tiện ích khi chuyển tab/ngữ cảnh.
+  void clearToolState(String namespace) {
+    _toolNamespaces.remove(namespace);
+  }
+
+  /// Kiểm tra một action đọc/ghi đang chạy (chống race condition khi bấm liên tiếp).
+  bool isActionInFlight(String action, Map<String, dynamic> payload) {
+    final key = _buildKey(action, payload);
+    return _inFlight.containsKey(key) || _rawInFlight.containsKey(key);
+  }
 
   /// Quy định TTL theo từng action đọc dữ liệu dùng chung.
   /// Action không nằm trong bảng này sẽ luôn gọi trực tiếp lên vnEdu.
@@ -310,5 +333,6 @@ class SharedSyncHubService {
     _inFlight.clear();
     _rawInFlight.clear();
     _rawFreshUntil.clear();
+    _toolNamespaces.clear();
   }
 }

@@ -2195,7 +2195,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                         'hocKy': 0,
                         'objectType': '33',
                         'capHoc': AppSharedDataStore.instance.capHoc.toString(),
-                        'limit': '50',
+                        'limit': '500',
                       },
                     },
                   )
@@ -2447,7 +2447,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       'hocKy': 0,
                       'objectType': '33',
                       'capHoc': sharedCapHoc,
-                      'limit': '50',
+                      'limit': '500',
                     },
                   },
                 )
@@ -4537,7 +4537,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                     'hocKy': 0,
                     'objectType': '33',
                     'capHoc': AppSharedDataStore.instance.capHoc.toString(),
-                    'limit': '50',
+                    'limit': '500',
                   },
                 },
               )
@@ -4786,7 +4786,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                     'hocKy': 0,
                     'objectType': '33',
                     'capHoc': AppSharedDataStore.instance.capHoc.toString(),
-                    'limit': '50',
+                    'limit': '500',
                   },
                 },
               )

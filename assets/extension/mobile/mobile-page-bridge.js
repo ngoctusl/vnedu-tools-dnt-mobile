@@ -1977,7 +1977,7 @@
       cuoi_cap: '0',
       page: '1',
       start: '0',
-      limit: '100',
+      limit: '500',
     });
     const pickScn = scnList.find(matchTeacher) || (scnList.length === 1 ? scnList[0] : null);
     if (pickScn && (pickScn.id || pickScn.lop_hoc_id)) {

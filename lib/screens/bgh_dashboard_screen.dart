@@ -40,7 +40,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   int _hocKy = AppSharedDataStore.instance.hocKy;
-  int _capHoc = 2; // 1: Tiểu học, 2: THCS, 3: THPT
+  int _capHoc = AppSharedDataStore.instance.capHoc; // 1: Tiểu học, 2: THCS, 3: THPT
   bool _loading = false;
   int _seenDomainVer = -1;
   int _currentDomainVer() {

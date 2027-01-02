@@ -1079,8 +1079,8 @@ const [
   () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: fromW, den_tuan: toW, gv_id: gvId }, 'GET', 7000, opts),
   () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, cap_hoc: ch, gv_id: gvId, start: 0, limit: 500 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId, cap_hoc: ch }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
   () => window.__v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', { cap_hoc: ch }, 'GET', 7000, opts),
   () => window.__v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy, cap_hoc: ch }, 'GET', 7000, opts),
 ], 4);
