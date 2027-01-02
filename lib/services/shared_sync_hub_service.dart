@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'app_shared_data_store.dart';
+import '../utils/input_sanitizer.dart';
 
 class _HubCacheEntry {
   final Map<String, dynamic> data;
@@ -68,6 +69,21 @@ class SharedSyncHubService {
   /// Xóa sạch toàn bộ state tạm của mọi namespace khi bumpSessionEpoch().
   void clearAllToolStates() {
     _toolNamespaces.clear();
+  }
+
+  /// Chỉ xóa state tạm (nháp form) khi thao tác ghi thành công (ApiResult.ok == true);
+  /// khi mạng lỗi phải giữ nguyên nháp cho người dùng thử lại.
+  void clearToolStateIfOk(String namespace, ApiResult<dynamic> result) {
+    if (result.ok) {
+      clearToolState(namespace);
+    }
+  }
+
+  /// Phiên bản dùng với Map phản hồi từ bridge/API: chỉ xóa nháp khi ok == true.
+  void clearToolStateIfMapOk(String namespace, Map<String, dynamic> res) {
+    if (res['ok'] == true && res['partialError'] != true) {
+      clearToolState(namespace);
+    }
   }
 
   /// Kiểm tra một action đọc/ghi đang chạy trong đúng sessionEpoch hiện tại (chống chặn nhầm phiên mới).
@@ -224,6 +240,12 @@ class SharedSyncHubService {
   }
 
   bool _shouldCacheResponse(String action, Map<String, dynamic> res) {
+    if (res['sessionExpired'] == true ||
+        res['errorCode'] == 'SESSION_EXPIRED' ||
+        res['partialError'] == true ||
+        res['noCache'] == true) {
+      return false;
+    }
     if (res['ok'] != true && res['success'] != true) return false;
     switch (action) {
       case 'MOBILE_DIEM_DANH_INIT':

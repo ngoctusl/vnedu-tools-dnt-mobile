@@ -12,6 +12,52 @@
     return __dntNativeFetch(input, opts).finally(() => clearTimeout(t));
   };
 
+  function __dntIsSessionExpiredHtml(resp, text) {
+    if (resp && (resp.status === 401 || resp.status === 403)) return true;
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return false;
+    return /^<!doctype\s+html|^<html/i.test(trimmed) &&
+      /login|dang[\s_-]?nhap|sso\.vnedu/i.test(trimmed.slice(0, 1800));
+  }
+
+  function __dntParseJsonStrict(resp, text, apiName) {
+    const tag = apiName || 'vnEdu';
+    const status = resp ? (resp.status || 0) : 0;
+    const trimmed = String(text || '').trim();
+    if (__dntIsSessionExpiredHtml(resp, trimmed)) {
+      return {
+        ok: false,
+        sessionExpired: true,
+        errorCode: 'SESSION_EXPIRED',
+        noCache: true,
+        status,
+        data: [],
+        error: `[${tag}] SESSION_EXPIRED (HTTP ${status}): Phiên đăng nhập vnEdu đã hết hạn.`,
+      };
+    }
+    if (!trimmed) {
+      return { ok: !!(resp && resp.ok), status, data: [], error: resp && resp.ok ? '' : `[${tag}] HTTP ${status}: Phản hồi rỗng.` };
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed === null || parsed === '') {
+        return { ok: !!(resp && resp.ok), status, data: [], error: '' };
+      }
+      return { ok: !!(resp && resp.ok), status, data: parsed, error: resp && resp.ok ? '' : `[${tag}] HTTP ${status}` };
+    } catch (e) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_JSON',
+        noCache: true,
+        status,
+        data: [],
+        error: `[${tag}] HTTP ${status}: Phản hồi không phải JSON hợp lệ (${String(e && e.message ? e.message : e)}).`,
+      };
+    }
+  }
+  window.__dntIsSessionExpiredHtml = __dntIsSessionExpiredHtml;
+  window.__dntParseJsonStrict = __dntParseJsonStrict;
+
   function normVn(s) {
     return String(s || '')
       .normalize('NFD')

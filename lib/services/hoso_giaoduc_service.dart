@@ -464,17 +464,21 @@ class HoSoGiaoDucService {
     return current;
   }
 
-  /// Nạp nhanh cây thư mục đã lưu riêng cho năm học (chống nhầm lẫn khi đổi năm học)
+  /// Nạp nhanh cây thư mục đã lưu riêng cho năm học; nếu JSON cache hỏng sẽ tự xóa để tải lại từ mạng.
   static Future<List<HoSoFolder>> loadCachedFolderTree({String? namHoc}) async {
     final year = resolveAppNamHoc(override: namHoc);
+    final key = '$_prefTreeCachePrefix$year';
+    final sp = await SharedPreferences.getInstance();
     try {
-      final sp = await SharedPreferences.getInstance();
-      final raw = sp.getString('$_prefTreeCachePrefix$year');
-      if (raw == null || raw.isEmpty) return [];
+      final raw = sp.getString(key);
+      if (raw == null || raw.trim().isEmpty) return [];
       final decoded = jsonDecode(raw);
       return _parseFolderList(decoded, parentPath: '');
-    } catch (e) {
-      throw FormatException('Lỗi đọc bộ đệm cây thư mục Hồ sơ giáo dục: $e');
+    } catch (_) {
+      try {
+        await sp.remove(key);
+      } catch (_) {}
+      return [];
     }
   }
 
@@ -838,39 +842,56 @@ const pageLimit = Number(limit) || 500;
 const firstPage = Number(page) || 1;
 const maxPages = firstPage === 1 ? 6 : 1;
 const allRows = [];
+const seenIds = new Set();
 let total = 0;
-for (let i = 0; i < maxPages; i++) {
-  const curPage = firstPage + i;
-  const start = Math.max(0, (curPage - 1) * pageLimit);
-  const params = {
-    folder_id: String(folderId || ''),
-    thu_muc_id: String(folderId || ''),
-    id_thu_muc: String(folderId || ''),
-    app_nam_hoc: year,
-    nam_hoc: year,
-    page: curPage,
-    start,
-    limit: pageLimit,
-  };
-  const r = await window.__v2Call('app.kyso.serv.file.getList', params, 'GET', 12000, { force: !!force, ttlMs: 30000 });
-  if (r.sessionExpired) {
-    return { ok: false, sessionExpired: true, error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+let partialError = false;
+let partialErrorMsg = '';
+try {
+  for (let i = 0; i < maxPages; i++) {
+    const curPage = firstPage + i;
+    const start = Math.max(0, (curPage - 1) * pageLimit);
+    const params = {
+      folder_id: String(folderId || ''),
+      thu_muc_id: String(folderId || ''),
+      id_thu_muc: String(folderId || ''),
+      app_nam_hoc: year,
+      nam_hoc: year,
+      page: curPage,
+      start,
+      limit: pageLimit,
+    };
+    const r = await window.__v2Call('app.kyso.serv.file.getList', params, 'GET', 12000, { force: !!force, ttlMs: 30000 });
+    if (r.sessionExpired || r.errorCode === 'SESSION_EXPIRED') {
+      return { ok: false, sessionExpired: true, errorCode: 'SESSION_EXPIRED', noCache: true, error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+    }
+    if (!r.ok) {
+      if (i === 0) return { ok: false, files: [], total: 0, noCache: true, error: r.error || '[app.kyso.serv.file.getList] Không tải được danh sách file.' };
+      partialError = true;
+      partialErrorMsg = `[app.kyso.serv.file.getList] Lỗi tải trang ${curPage}: ${r.error || 'Mất kết nối mạng'}`;
+      break;
+    }
+    const pageRows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
+    if (!pageRows.length) break;
+    for (const row of pageRows) {
+      const rid = row && typeof row === 'object' ? String(row.id || row.file_id || row.ma_file || JSON.stringify(row)) : String(row);
+      if (!seenIds.has(rid)) {
+        seenIds.add(rid);
+        allRows.push(row);
+      }
+    }
+    total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0) || allRows.length;
+    if (pageRows.length < pageLimit || allRows.length >= total) break;
   }
-  if (!r.ok) {
-    if (i === 0) return { ok: false, files: [], total: 0, error: r.error || 'Không tải được danh sách file.' };
-    break;
-  }
-  const pageRows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
-  if (!pageRows.length) break;
-  allRows.push(...pageRows);
-  total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0) || allRows.length;
-  if (pageRows.length < pageLimit || allRows.length >= total) break;
+} finally {
+  // Đảm bảo vòng lặp phân trang thoát an toàn
 }
 return {
   ok: true,
   files: allRows,
   total: total || allRows.length,
-  error: '',
+  partialError,
+  noCache: partialError,
+  error: partialErrorMsg,
 };
 ''',
       args: {
@@ -897,6 +918,8 @@ return {
       'ok': true,
       'files': files,
       'total': (res['total'] as num?)?.toInt() ?? files.length,
+      'partialError': res['partialError'] == true,
+      'error': (res['error'] ?? '').toString(),
     };
   }
 
@@ -913,31 +936,48 @@ return {
 const year = String(namHoc || '').trim();
 const pageLimit = 500;
 const allRows = [];
-for (let pg = 1; pg <= 6; pg++) {
-  const r = await window.__v2Call('app.kyso.serv.file.getListFileDaXoa', {
-    app_nam_hoc: year,
-    nam_hoc: year,
-    page: pg,
-    start: (pg - 1) * pageLimit,
-    limit: pageLimit,
-  }, 'GET', 12000, { force: !!force, ttlMs: 30000 });
-  if (r.sessionExpired) {
-    return { ok: false, sessionExpired: true, files: [], error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+const seenIds = new Set();
+let partialError = false;
+let partialErrorMsg = '';
+try {
+  for (let pg = 1; pg <= 6; pg++) {
+    const r = await window.__v2Call('app.kyso.serv.file.getListFileDaXoa', {
+      app_nam_hoc: year,
+      nam_hoc: year,
+      page: pg,
+      start: (pg - 1) * pageLimit,
+      limit: pageLimit,
+    }, 'GET', 12000, { force: !!force, ttlMs: 30000 });
+    if (r.sessionExpired || r.errorCode === 'SESSION_EXPIRED') {
+      return { ok: false, sessionExpired: true, errorCode: 'SESSION_EXPIRED', noCache: true, files: [], error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+    }
+    if (!r.ok) {
+      if (pg === 1) return { ok: false, files: [], noCache: true, error: r.error || '[app.kyso.serv.file.getListFileDaXoa] Không tải được thùng rác hồ sơ.' };
+      partialError = true;
+      partialErrorMsg = `[app.kyso.serv.file.getListFileDaXoa] Lỗi tải trang ${pg}: ${r.error || 'Mất kết nối mạng'}`;
+      break;
+    }
+    const pageRows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
+    if (!pageRows.length) break;
+    for (const row of pageRows) {
+      const rid = row && typeof row === 'object' ? String(row.id || row.file_id || row.ma_file || JSON.stringify(row)) : String(row);
+      if (!seenIds.has(rid)) {
+        seenIds.add(rid);
+        allRows.push(row);
+      }
+    }
+    const total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0);
+    if (pageRows.length < pageLimit || (total > 0 && allRows.length >= total)) break;
   }
-  if (!r.ok) {
-    if (pg === 1) return { ok: false, files: [], error: r.error || 'Không tải được thùng rác hồ sơ.' };
-    break;
-  }
-  const pageRows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
-  if (!pageRows.length) break;
-  allRows.push(...pageRows);
-  const total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0);
-  if (pageRows.length < pageLimit || (total > 0 && allRows.length >= total)) break;
+} finally {
+  // Đảm bảo vòng lặp phân trang thùng rác thoát an toàn
 }
 return {
   ok: true,
   files: allRows,
-  error: '',
+  partialError,
+  noCache: partialError,
+  error: partialErrorMsg,
 };
 ''',
       args: {'force': force, 'namHoc': effectiveNamHoc},
@@ -954,7 +994,7 @@ return {
             ))
         .where((f) => f.id.isNotEmpty)
         .toList();
-    return {'ok': true, 'files': files};
+    return {'ok': true, 'files': files, 'partialError': res['partialError'] == true, 'error': (res['error'] ?? '').toString()};
   }
 
   /// Khôi phục file từ Thùng rác (`app.kyso.serv.file.rollbackRecycle`)

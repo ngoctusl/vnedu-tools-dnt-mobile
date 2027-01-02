@@ -324,6 +324,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
 
     final combined = <Map<String, dynamic>>[];
+    final seenIds = <String>{};
     bool anyOk = false;
     String? firstError;
     String foundAcc = '';
@@ -340,9 +341,15 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         if (rawItems is List) {
           for (final e in rawItems.whereType<Map>()) {
             final row = Map<String, dynamic>.from(e);
-            row['__dnt_role'] = role;
-            combined.add(row);
+            final dedupeKey = '$role:${row['id'] ?? row['file_id'] ?? row['ma_file'] ?? row.hashCode}';
+            if (seenIds.add(dedupeKey)) {
+              row['__dnt_role'] = role;
+              combined.add(row);
+            }
           }
+        }
+        if (res['partialError'] == true && (res['error'] ?? '').toString().trim().isNotEmpty) {
+          firstError ??= res['error'].toString().trim();
         }
         final a = (res['smartcaaccount'] ?? '').toString().trim();
         final s = (res['smartcaseri'] ?? '').toString().trim();

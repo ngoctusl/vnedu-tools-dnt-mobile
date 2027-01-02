@@ -393,6 +393,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
     bool force = false,
   }) async {
     if (folderId.isEmpty) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loadingFiles = true;
       _filesError = null;
@@ -404,33 +405,42 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       namHocOverride: _namHoc,
       force: force,
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] == true) {
+      final partial = res['partialError'] == true;
+      final partialMsg = (res['error'] ?? '').toString().trim();
       setState(() {
         _loadingFiles = false;
         _currentFiles = (res['files'] as List<HoSoFile>?) ?? [];
+        _filesError = partial && partialMsg.isNotEmpty ? partialMsg : null;
       });
     } else {
       setState(() {
         _loadingFiles = false;
-        _filesError = (res['error'] ?? 'Không tải được danh sách tệp.').toString();
+        _filesError = (res['error'] ?? '[app.kyso.serv.file.getList] Không tải được danh sách tệp.').toString();
       });
     }
   }
 
   Future<void> _loadTrashFiles({bool force = false}) async {
     if (_loadingTrash) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() => _loadingTrash = true);
     final res = await HoSoGiaoDucService.fetchDeletedFiles(
       widget.getWebController(),
       namHocOverride: _namHoc,
       force: force,
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
+    final partial = res['partialError'] == true;
+    final errMsg = (res['error'] ?? '').toString().trim();
     setState(() {
       _loadingTrash = false;
       if (res['ok'] == true) {
         _trashFiles = (res['files'] as List<HoSoFile>?) ?? [];
+        if (partial && errMsg.isNotEmpty) _treeError = errMsg;
+      } else if (errMsg.isNotEmpty) {
+        _treeError = errMsg;
       }
     });
   }

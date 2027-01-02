@@ -288,9 +288,19 @@ if (window.__v2CoreVer !== 8) {
         });
         const text = await resp.text();
         const trimmed = text.trim();
-        if (/^<!doctype\s+html|^<html/i.test(trimmed) && /login|dang[\s_-]?nhap/i.test(trimmed.slice(0, 1500))) {
+        const isAuthFail = resp.status === 401 || resp.status === 403;
+        const isLoginHtml = /^<!doctype\s+html|^<html/i.test(trimmed) && /login|dang[\s_-]?nhap|sso\.vnedu/i.test(trimmed.slice(0, 1800));
+        if (isAuthFail || isLoginHtml) {
           window.__v2ClearRamCache();
-          return { ok: false, status: resp.status, call: callName, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn. Hãy mở tab vnEdu để đăng nhập lại.' };
+          return {
+            ok: false,
+            status: resp.status,
+            call: callName,
+            errorCode: 'SESSION_EXPIRED',
+            sessionExpired: true,
+            noCache: true,
+            error: `[${callName}] SESSION_EXPIRED (HTTP ${resp.status}): Phiên đăng nhập vnEdu đã hết hạn. Hãy mở tab vnEdu để đăng nhập lại.`,
+          };
         }
         let parsed = null;
         try { parsed = JSON.parse(trimmed); } catch (_) { parsed = trimmed.slice(0, 600); }
@@ -366,7 +376,7 @@ if (window.__v2CoreVer !== 8) {
   };
 
   window.__v2ExtractList = function (resp) {
-    if (!resp || !resp.ok || !resp.data) return [];
+    if (!resp || !resp.ok || resp.data === null || resp.data === undefined || resp.data === '') return [];
     const d = resp.data;
     if (Array.isArray(d)) return d;
     if (typeof d === 'object') {
@@ -1276,20 +1286,58 @@ return { ok: true, url };
     return _runJs(
       controller,
       r'''
-const params = { hoc_ky: hocKy, cap_hoc: capHoc };
-if (lopId) params.lop_id = lopId;
-const [monPhuRes, kcRes] = await Promise.all([
-  window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', params, 'GET', 9000, { force: !!force, ttlMs: 45000 }),
-  window.__v2Call('app.kyso.serv.file.checkKetChuyen', params, 'GET', 9000, { force: !!force, ttlMs: 45000 }),
-]);
-if (monPhuRes.sessionExpired || kcRes.sessionExpired) {
-  return { ok: false, sessionExpired: true, error: monPhuRes.error || kcRes.error };
+const baseParams = { hoc_ky: hocKy, cap_hoc: capHoc };
+if (lopId) baseParams.lop_id = lopId;
+const kcPromise = window.__v2Call('app.kyso.serv.file.checkKetChuyen', baseParams, 'GET', 9000, { force: !!force, ttlMs: 45000 });
+const pageLimit = 500;
+const allMonPhu = [];
+const seenIds = new Set();
+let monPhuOk = false;
+let partialError = false;
+let monPhuErr = '';
+try {
+  for (let pg = 1; pg <= 6; pg++) {
+    const p = Object.assign({}, baseParams, { page: pg, start: (pg - 1) * pageLimit, limit: pageLimit });
+    const r = await window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', p, 'GET', 10000, { force: !!force, ttlMs: 45000 });
+    if (r.sessionExpired || r.errorCode === 'SESSION_EXPIRED') {
+      return { ok: false, sessionExpired: true, errorCode: 'SESSION_EXPIRED', noCache: true, error: r.error || 'Phiên đăng nhập vnEdu đã hết hạn.' };
+    }
+    if (!r.ok) {
+      if (pg === 1) {
+        monPhuErr = r.error || '[danhSachKyMonPhu] Không tải được danh sách ký môn phụ.';
+      } else {
+        partialError = true;
+        monPhuErr = `[app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu] Lỗi tải trang ${pg}: ${r.error || 'Mất kết nối mạng'}`;
+      }
+      break;
+    }
+    monPhuOk = true;
+    const rows = window.__v2ExtractList(r);
+    if (!rows.length) break;
+    for (const row of rows) {
+      const rid = row && typeof row === 'object' ? String(row.id || row.file_id || row.hoc_sinh_id || JSON.stringify(row)) : String(row);
+      if (!seenIds.has(rid)) {
+        seenIds.add(rid);
+        allMonPhu.push(row);
+      }
+    }
+    const total = Number((r.data && (r.data.total || r.data.totalCount || r.data.count)) || 0);
+    if (rows.length < pageLimit || (total > 0 && allMonPhu.length >= total)) break;
+  }
+} finally {
+  // Đảm bảo vòng lặp phân trang luôn kết thúc sạch
+}
+const kcRes = await kcPromise;
+if (kcRes.sessionExpired || kcRes.errorCode === 'SESSION_EXPIRED') {
+  return { ok: false, sessionExpired: true, errorCode: 'SESSION_EXPIRED', noCache: true, error: kcRes.error };
 }
 return {
-  ok: monPhuRes.ok || kcRes.ok,
-  monPhu: window.__v2ExtractList(monPhuRes),
+  ok: monPhuOk || kcRes.ok,
+  monPhu: allMonPhu,
   ketChuyen: kcRes.data || null,
-  error: (!monPhuRes.ok && !kcRes.ok) ? (monPhuRes.error || kcRes.error || '') : '',
+  partialError,
+  noCache: partialError,
+  error: partialError ? monPhuErr : ((!monPhuOk && !kcRes.ok) ? (monPhuErr || kcRes.error || '') : ''),
 };
 ''',
       args: {'hocKy': hocKy, 'capHoc': capHoc, 'lopId': lopId, 'force': force},

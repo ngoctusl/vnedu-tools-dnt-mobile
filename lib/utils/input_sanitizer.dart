@@ -1,5 +1,7 @@
 /// Lớp chuẩn hóa đầu vào, kiểm tra biên số học/ngày tháng/tệp tin
 /// và chuẩn hóa cấu trúc phản hồi {ok, data, error} dùng chung toàn app.
+import 'dart:convert';
+
 class ApiResult<T> {
   final bool ok;
   final T? data;
@@ -200,5 +202,55 @@ class InputSanitizer {
       }
     }
     return ApiResult.success(true);
+  }
+
+  /// Ép chuẩn payload bất kỳ (null, "", {}) về List an toàn, chống TypeError.
+  static List<dynamic> safeList(dynamic raw) {
+    if (raw is List) return raw;
+    return const [];
+  }
+
+  /// Ép chuẩn payload bất kỳ (null, "", {}) về List<Map<String, dynamic>> an toàn.
+  static List<Map<String, dynamic>> safeMapList(dynamic raw) {
+    if (raw is! List) return <Map<String, dynamic>>[];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  /// Ép chuẩn Map an toàn (trả {} nếu null, "", List hoặc kiểu lạ).
+  static Map<String, dynamic> safeMap(dynamic raw) {
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return <String, dynamic>{};
+  }
+
+  /// Ép chuẩn chuỗi an toàn (chặn null, "null", "undefined", "NaN").
+  static String safeString(dynamic raw, {String fallback = ''}) {
+    if (raw == null || raw is Map || raw is List) return fallback;
+    final s = raw.toString().trim();
+    if (s.isEmpty || s == 'null' || s == 'undefined' || s == 'NaN') {
+      return fallback;
+    }
+    return s;
+  }
+
+  /// Đọc JSON cache cục bộ có bọc try/catch; nếu file/key hỏng thì tự xóa và trả null để tải lại mạng.
+  static Future<T?> readJsonCacheSafe<T>({
+    required Future<String?> Function() reader,
+    required Future<void> Function() onCorruptDelete,
+    required T Function(dynamic decoded) parser,
+  }) async {
+    try {
+      final raw = await reader();
+      if (raw == null || raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      return parser(decoded);
+    } catch (_) {
+      try {
+        await onCorruptDelete();
+      } catch (_) {}
+      return null;
+    }
   }
 }
