@@ -1178,7 +1178,9 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
                       if (_availableToBm.isNotEmpty)
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: _selectedToBm,
+                            value: (_selectedToBm.isEmpty || _availableToBm.contains(_selectedToBm))
+                                ? _selectedToBm
+                                : '',
                             isDense: true,
                             isExpanded: true,
                             decoration: const InputDecoration(
@@ -1201,7 +1203,9 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
                       if (_availableSubjects.isNotEmpty)
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: _selectedSubject,
+                            value: (_selectedSubject.isEmpty || _availableSubjects.contains(_selectedSubject))
+                                ? _selectedSubject
+                                : '',
                             isDense: true,
                             isExpanded: true,
                             decoration: const InputDecoration(

@@ -211,15 +211,30 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       _loading = true;
       _error = null;
     });
-    final st = AppSharedDataStore.instance;
-    final res = await VnEduV2ApiService.fetchBghSchoolDashboard(
-      widget.getWebController(),
-      hocKy: _hocKy,
-      capHoc: _capHoc,
-      tuTuan: st.tuTuan,
-      denTuan: st.denTuan,
-      force: force,
-    );
+    Map<String, dynamic> res;
+    try {
+      final st = AppSharedDataStore.instance;
+      res = await VnEduV2ApiService.fetchBghSchoolDashboard(
+        widget.getWebController(),
+        hocKy: _hocKy,
+        capHoc: _capHoc,
+        tuTuan: st.tuTuan,
+        denTuan: st.denTuan,
+        force: force,
+      );
+    } catch (e) {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loading = false;
+          _error = 'Lỗi tải dữ liệu giám sát toàn trường: $e';
+        });
+      }
+      return;
+    } finally {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch != reqEpoch && _loading) {
+        setState(() => _loading = false);
+      }
+    }
     if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] != true) {
       setState(() {

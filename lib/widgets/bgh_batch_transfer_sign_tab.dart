@@ -936,7 +936,12 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
                     ),
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<int>(
-                        value: _selectedTuan,
+                        value: (_availableWeeks.isNotEmpty
+                                ? _availableWeeks
+                                : List<int>.generate(35, (i) => i + 1))
+                            .contains(_selectedTuan)
+                            ? _selectedTuan
+                            : (_availableWeeks.isNotEmpty ? _availableWeeks.first : 1),
                         isDense: true,
                         items: (_availableWeeks.isNotEmpty
                                 ? _availableWeeks

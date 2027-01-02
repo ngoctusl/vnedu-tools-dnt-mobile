@@ -195,16 +195,31 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
       _loading = true;
       _error = null;
     });
-    final results = await Future.wait([
-      VnEduV2ApiService.fetchHocBaSoStatus(
-        widget.getWebController(),
-        hocKy: _store.hocKy,
-        capHoc: _store.capHoc,
-        lopId: _store.activeHomeroomLopId,
-        force: force,
-      ),
-      VnEduV2ApiService.checkKySoCredentials(widget.getWebController(), force: force),
-    ]);
+    List<Map<String, dynamic>> results;
+    try {
+      results = await Future.wait([
+        VnEduV2ApiService.fetchHocBaSoStatus(
+          widget.getWebController(),
+          hocKy: _store.hocKy,
+          capHoc: _store.capHoc,
+          lopId: _store.activeHomeroomLopId,
+          force: force,
+        ),
+        VnEduV2ApiService.checkKySoCredentials(widget.getWebController(), force: force),
+      ]);
+    } catch (e) {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loading = false;
+          _error = 'Lỗi tải dữ liệu Học bạ số: $e';
+        });
+      }
+      return;
+    } finally {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch != reqEpoch && _loading) {
+        setState(() => _loading = false);
+      }
+    }
     if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     final hb = results[0];
     final cert = results[1];
@@ -1056,7 +1071,9 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
                     Expanded(
                       child: classes.isNotEmpty
                           ? DropdownButtonFormField<String>(
-                              value: _selectedThiDuaClass,
+                              value: classes.contains(_selectedThiDuaClass)
+                                  ? _selectedThiDuaClass
+                                  : classes.first,
                               decoration: const InputDecoration(
                                 labelText: 'Chọn lớp chấm điểm',
                                 border: OutlineInputBorder(),
@@ -1251,7 +1268,12 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
                 const SizedBox(height: 10),
                 if (students.isNotEmpty)
                   DropdownButtonFormField<String>(
-                    value: _selectedRecordHsId.isEmpty ? null : _selectedRecordHsId,
+                    value: (_selectedRecordHsId.isNotEmpty &&
+                            students.any((hs) =>
+                                (hs['id'] ?? hs['hoc_sinh_id'] ?? '').toString() ==
+                                _selectedRecordHsId))
+                        ? _selectedRecordHsId
+                        : null,
                     decoration: const InputDecoration(
                       labelText: 'Chọn học sinh (để trống nếu ghi chung lớp)',
                       isDense: true,

@@ -306,12 +306,27 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       _loading = true;
       _error = null;
     });
-    final res = await VnEduV2ApiService.fetchGvcnHomeroomData(
-      widget.getWebController(),
-      hocKy: _hocKy,
-      selectedLopId: lopId ?? (_activeLopId.isNotEmpty ? _activeLopId : null),
-      force: force,
-    );
+    Map<String, dynamic> res;
+    try {
+      res = await VnEduV2ApiService.fetchGvcnHomeroomData(
+        widget.getWebController(),
+        hocKy: _hocKy,
+        selectedLopId: lopId ?? (_activeLopId.isNotEmpty ? _activeLopId : null),
+        force: force,
+      );
+    } catch (e) {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch == reqEpoch) {
+        setState(() {
+          _loading = false;
+          _error = 'Lỗi tải dữ liệu lớp chủ nhiệm: $e';
+        });
+      }
+      return;
+    } finally {
+      if (mounted && AppSharedDataStore.instance.sessionEpoch != reqEpoch && _loading) {
+        setState(() => _loading = false);
+      }
+    }
     if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] != true) {
       setState(() {

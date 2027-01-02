@@ -371,13 +371,15 @@ class DailyReminderService {
       final sortedKeys = byDateSession.keys.toList()..sort();
       for (final key in sortedKeys) {
         final parts = key.split('_');
+        if (parts.length < 2) continue;
         final dateParts = parts[0].split('-');
+        if (dateParts.length != 3) continue;
+        final y = int.tryParse(dateParts[0]);
+        final mo = int.tryParse(dateParts[1]);
+        final d = int.tryParse(dateParts[2]);
+        if (y == null || mo == null || d == null) continue;
         final buoi = parts[1];
-        final dayDate = DateTime(
-          int.parse(dateParts[0]),
-          int.parse(dateParts[1]),
-          int.parse(dateParts[2]),
-        );
+        final dayDate = DateTime(y, mo, d);
         final lessons = byDateSession[key]!;
         lessons.sort((a, b) =>
             _parseTietNum(a.tietTkb).compareTo(_parseTietNum(b.tietTkb)));

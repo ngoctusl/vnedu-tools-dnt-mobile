@@ -796,7 +796,9 @@ class _BghEducationStatsTabState extends State<BghEducationStatsTab> {
                       if (subjects.isNotEmpty)
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: _selectedSubject,
+                            value: (_selectedSubject.isEmpty || subjects.contains(_selectedSubject))
+                                ? _selectedSubject
+                                : '',
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Bộ môn (PCGD)',
@@ -817,7 +819,9 @@ class _BghEducationStatsTabState extends State<BghEducationStatsTab> {
                       if (teachers.isNotEmpty)
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: _selectedTeacher,
+                            value: (_selectedTeacher.isEmpty || teachers.contains(_selectedTeacher))
+                                ? _selectedTeacher
+                                : '',
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Giáo viên (PCGD)',
