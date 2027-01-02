@@ -473,8 +473,8 @@ class HoSoGiaoDucService {
       if (raw == null || raw.isEmpty) return [];
       final decoded = jsonDecode(raw);
       return _parseFolderList(decoded, parentPath: '');
-    } catch (_) {
-      return [];
+    } catch (e) {
+      throw FormatException('Lỗi đọc bộ đệm cây thư mục Hồ sơ giáo dục: $e');
     }
   }
 

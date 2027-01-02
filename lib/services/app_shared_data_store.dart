@@ -157,7 +157,13 @@ class AppSharedDataStore extends ChangeNotifier {
 
   int _sessionEpoch = 0;
   int get sessionEpoch => _sessionEpoch;
-  int bumpSessionEpoch() => ++_sessionEpoch;
+  int bumpSessionEpoch() {
+    _sessionEpoch++;
+    notifyListeners();
+    return _sessionEpoch;
+  }
+
+  Future<void> ensurePrefsLoaded() => loadPrefs();
 
   /// Reset triệt để toàn bộ Singleton & RAM cache khi người dùng đổi tài khoản vnEdu mới.
   Future<void> resetAllForAccountSwitch({bool notify = true}) async {

@@ -85,20 +85,40 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     _ketChuyen = res['ketChuyen'];
   }
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
-    bool changed = false;
-    if (_hocKy != st.hocKy || _capHoc != st.capHoc) {
+    final ctxChanged = _lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _hocKy != st.hocKy ||
+        _capHoc != st.capHoc;
+    if (ctxChanged) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       _hocKy = st.hocKy;
       _capHoc = st.capHoc;
-      changed = true;
+      _hasLoaded = false;
+      _tkNhapDiem = [];
+      _gsDiemGv = [];
+      _tongQuanTt = [];
+      _dsGvTbm = [];
+      _lbgUyQuyenTo = [];
+      _pheDuyetScn = [];
+      _pcgd = [];
+      _error = null;
+      setState(() {});
+      if (!_loading && widget.openTrigger > 0) {
+        _loadDashboard();
+      }
+      return;
     }
     if (!_hasLoaded && st.bghDashboardData.isNotEmpty) {
       _hydrateFromStore(st);
-      changed = true;
+      setState(() {});
     }
-    if (changed) setState(() {});
   }
 
   @override
@@ -108,8 +128,19 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     final st = AppSharedDataStore.instance;
     _hocKy = st.hocKy;
     _capHoc = st.capHoc;
+    _lastStoreEpoch = st.sessionEpoch;
+    _lastStoreNamHoc = st.namHoc;
     _hydrateFromStore(st);
     st.addListener(_onSharedStoreChanged);
+    st.ensurePrefsLoaded().then((_) {
+      if (!mounted) return;
+      if (_hocKy != st.hocKy || _capHoc != st.capHoc) {
+        setState(() {
+          _hocKy = st.hocKy;
+          _capHoc = st.capHoc;
+        });
+      }
+    });
   }
 
   @override

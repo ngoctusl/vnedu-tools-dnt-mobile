@@ -67,10 +67,28 @@ class _AccountsScreenState extends State<AccountsScreen>
   Map<String, dynamic>? _adminScanResult;
   String? _adminScanError;
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      setState(() {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _ssoCtrl = TextEditingController(text: widget.settings.ssoUrl);
     _refreshBgPermissions();
     AppUpdateService.instance.isAutoDownloadEnabled().then((v) {
@@ -106,6 +124,7 @@ class _AccountsScreenState extends State<AccountsScreen>
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     _ssoCtrl.dispose();
     super.dispose();
@@ -3566,7 +3585,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.057)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.058)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),

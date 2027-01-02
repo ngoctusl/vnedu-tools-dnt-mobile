@@ -53,8 +53,24 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
     _syncControllersFromStore();
   }
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
   void _onStoreChanged() {
     if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      _adminFormInitialized = false;
+      _syncControllersFromStore();
+      setState(() {});
+      return;
+    }
     if (!_adminFormInitialized) {
       _syncControllersFromStore();
     }

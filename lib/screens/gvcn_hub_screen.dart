@@ -172,14 +172,32 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     _initBatchDefaults(preserveUserEdits: true);
   }
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
-    bool changed = false;
-    if (_hocKy != st.hocKy) {
+    final ctxChanged = _lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _hocKy != st.hocKy;
+    if (ctxChanged) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       _hocKy = st.hocKy;
-      changed = true;
+      _hasLoaded = false;
+      _lopCnList = [];
+      _students = [];
+      _nxGvbm = [];
+      _banTru = [];
+      _sucKhoe = [];
+      setState(() {});
+      if (!_loading && widget.openTrigger > 0) {
+        _loadHomeroom();
+      }
+      return;
     }
+    bool changed = false;
     if (!_hasLoaded && st.gvcnHomeroomData.isNotEmpty) {
       _hydrateFromStore(st);
       changed = true;
@@ -205,8 +223,16 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       _activeLopId = st.activeHomeroomLopId;
       _activeLopName = st.activeHomeroomLopName;
     }
+    _lastStoreEpoch = st.sessionEpoch;
+    _lastStoreNamHoc = st.namHoc;
     _hydrateFromStore(st);
     st.addListener(_onSharedStoreChanged);
+    st.ensurePrefsLoaded().then((_) {
+      if (!mounted) return;
+      if (_hocKy != st.hocKy) {
+        setState(() => _hocKy = st.hocKy);
+      }
+    });
     _loadMonthlyMealLog();
   }
 

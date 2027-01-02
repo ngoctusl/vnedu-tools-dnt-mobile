@@ -153,6 +153,13 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
     super.initState();
     _hocKy = widget.hocKy;
     _selectedCapHoc = widget.defaultCapHoc > 0 ? widget.defaultCapHoc : 2;
+    final st = AppSharedDataStore.instance;
+    st.ensurePrefsLoaded().then((_) {
+      if (!mounted) return;
+      if (_hocKy != st.hocKy) {
+        setState(() => _hocKy = st.hocKy);
+      }
+    });
   }
 
   @override

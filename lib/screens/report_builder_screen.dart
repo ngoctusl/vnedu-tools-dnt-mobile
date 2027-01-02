@@ -37,10 +37,28 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   final Set<String> _selectedBlockIds = <String>{};
   ReportRoleGroup? _dispatchRoleFilter; // null = theo đúng thẩm quyền vai trò của tôi
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      _loadAll();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 6, vsync: this);
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _loadAll();
   }
 
@@ -54,6 +72,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabCtrl.dispose();
     super.dispose();
   }

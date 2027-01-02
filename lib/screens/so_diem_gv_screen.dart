@@ -101,9 +101,27 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   static const String _kPrefLastScrollY = 'dnt_sdgv_last_scroll_y_v1';
   static const String _kPrefLastScrollX = 'dnt_sdgv_last_scroll_x_v1';
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      setState(() {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _tableLeftScrollCtrl.addListener(() {
       if (_syncingTableScroll || !_tableRightScrollCtrl.hasClients) return;
       _syncingTableScroll = true;
@@ -168,6 +186,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _scrollSaveTimer?.cancel();
     if (_initialPrefsLoaded) {
       _saveLastPosition();

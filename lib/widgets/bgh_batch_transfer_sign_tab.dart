@@ -162,6 +162,12 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
     if (st.denTuan > 0) {
       _selectedTuan = st.denTuan;
     }
+    st.ensurePrefsLoaded().then((_) {
+      if (!mounted) return;
+      if (_hocKy != st.hocKy) {
+        setState(() => _hocKy = st.hocKy);
+      }
+    });
   }
 
   @override

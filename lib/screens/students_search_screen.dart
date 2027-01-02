@@ -1526,6 +1526,25 @@ Future<void> _openStudentProfileSheet({
                 ),
               ],
             ),
+          ),
+        if (_showingOnline && _onlineResults.length >= 200)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline_rounded, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Đang hiển thị tối đa 200 kết quả — nhập thêm từ khóa để lọc chính xác hơn.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           )
         else if (classes.isNotEmpty)
           SizedBox(

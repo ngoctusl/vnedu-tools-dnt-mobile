@@ -23,8 +23,20 @@ class _HubCacheEntry {
 /// - Cache phân tầng theo độ biến động (Tuần học/Lớp/PPCT: 20–30 phút; LBG/SĐB/HS: 2–5 phút; Tiết trống: 90 giây).
 /// - Tự động hủy cache đúng miền dữ liệu (Delta Invalidation) ngay khi có thao tác ghi/ký/xóa.
 class SharedSyncHubService {
-  SharedSyncHubService._();
+  SharedSyncHubService._() {
+    _lastSessionEpoch = AppSharedDataStore.instance.sessionEpoch;
+    AppSharedDataStore.instance.addListener(_onStoreChanged);
+  }
   static final SharedSyncHubService instance = SharedSyncHubService._();
+
+  int _lastSessionEpoch = 0;
+  void _onStoreChanged() {
+    final ep = AppSharedDataStore.instance.sessionEpoch;
+    if (ep != _lastSessionEpoch) {
+      _lastSessionEpoch = ep;
+      clearAll();
+    }
+  }
 
   final Map<String, _HubCacheEntry> _cache = {};
   final Map<String, Future<Map<String, dynamic>>> _inFlight = {};
@@ -288,7 +300,7 @@ class SharedSyncHubService {
     final set = actions.toSet();
     _cache.removeWhere((_, entry) => set.contains(entry.action));
     _rawFreshUntil.removeWhere(
-      (k, _) => set.any((a) => k == a || k.startsWith('$a::')),
+      (k, _) => set.any((a) => k == a || k.startsWith('$a::') || k.startsWith('$a@@')),
     );
   }
 

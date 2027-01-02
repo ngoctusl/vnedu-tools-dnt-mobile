@@ -3135,7 +3135,7 @@
       my_token: ctx.token,
       my_user_id: String(ctx.uid || ''),
       app_nam_hoc: ctx.year,
-      khoi_hoc: khoiHoc || (String(item?.lop || '').trim().match(/^(\d{1,2})/) || [])[1] || '7',
+      khoi_hoc: khoiHoc || (String(item?.lop || '').trim().match(/^(\d{1,2})/) || [])[1] || (() => { const cls = (Array.isArray(ctx.classes) ? ctx.classes : []).find(c => String(c?.id || c?.lop_hoc_id || '') === String(lopId)); const m = String(cls?.ten || cls?.name || cls?.khoi || '').trim().match(/^(\d{1,2})/); return m ? m[1] : ''; })(),
       lop_hoc_id: lopId,
       mon_hoc_id: monId,
       phan_mon_id: phanMonId || '0',

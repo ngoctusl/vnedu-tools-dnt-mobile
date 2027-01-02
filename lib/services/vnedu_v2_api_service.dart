@@ -873,7 +873,7 @@ if (!hasRealProfileFields(profileObj)) {
 // 3) Fallback sang danh sách GV Tổ bộ môn (edu.gadt.dsGiaoVienTbm)
 if (!hasRealProfileFields(profileObj)) {
   try {
-    const tbmRes = await window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: Number(hocKy) || 1, cap_hoc: ctx.capHoc || 2, gv_id: gvId, start: 0, limit: 500 }, 'GET', 9000, callOpts);
+    const tbmRes = await window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: Number(hocKy) || 1, cap_hoc: Number(capHoc) || ctx.capHoc || '', gv_id: gvId, start: 0, limit: 500 }, 'GET', 9000, callOpts);
     const matched = matchTeacherInList(window.__v2ExtractList(tbmRes));
     if (matched) profileObj = matched;
   } catch (_) {}
@@ -893,17 +893,19 @@ return {
   error: hasRealProfileFields(profileObj) ? '' : (hsRes.error || ''),
 };
 ''',
-      args: {'force': force, 'hocKy': AppSharedDataStore.instance.hocKy},
+      args: {'force': force, 'hocKy': AppSharedDataStore.instance.hocKy, 'capHoc': AppSharedDataStore.instance.capHoc},
     );
   }
 
   /// GVBM: Cảnh báo thiếu điểm, Lớp/Môn dạy, Học bạ môn phụ & Quyền KHCN (pool 4 luồng + RAM cache)
   static Future<Map<String, dynamic>> fetchGvbmGradeAudit(
     InAppWebViewController? controller, {
-    int hocKy = 1,
+    int? hocKy,
     int? capHoc,
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
+    final resolvedCapHoc = capHoc ?? AppSharedDataStore.instance.capHoc;
     return _runJs(
       controller,
       r'''
@@ -931,7 +933,7 @@ return {
   khcnRole: khcnRoleRes.data,
 };
 ''',
-      args: {'hocKy': hocKy, 'capHoc': capHoc ?? 0, 'force': force},
+      args: {'hocKy': resolvedHocKy, 'capHoc': resolvedCapHoc, 'force': force},
     );
   }
 
@@ -964,10 +966,11 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
   /// GVCN: Tải lớp chủ nhiệm, danh sách HS, gom NX GVBM, Khen thưởng/Kỷ luật, Bán trú & Sức khỏe
   static Future<Map<String, dynamic>> fetchGvcnHomeroomData(
     InAppWebViewController? controller, {
-    int hocKy = 1,
+    int? hocKy,
     String? selectedLopId,
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
     return _runJs(
       controller,
       r'''
@@ -1008,7 +1011,7 @@ return {
   students, nxGvbm, khenThuong, kyLuat, banTru, sucKhoe,
 };
 ''',
-      args: {'hocKy': hocKy, 'selectedLopId': selectedLopId ?? '', 'force': force},
+      args: {'hocKy': resolvedHocKy, 'selectedLopId': selectedLopId ?? '', 'force': force},
     );
   }
 
@@ -1049,12 +1052,14 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
   /// BGH & Tổ CM: Giám sát trường, tổ CM, phê duyệt SCN, PCGD & TT25 (pool 4 luồng chống nghẽn + RAM cache)
   static Future<Map<String, dynamic>> fetchBghSchoolDashboard(
     InAppWebViewController? controller, {
-    int hocKy = 1,
-    int capHoc = 2,
+    int? hocKy,
+    int? capHoc,
     int? tuTuan,
     int? denTuan,
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
+    final resolvedCapHoc = capHoc ?? AppSharedDataStore.instance.capHoc;
     return _runJs(
       controller,
       r'''
@@ -1095,7 +1100,7 @@ return {
   ketChuyen: kcRes.data,
 };
 ''',
-      args: {'hocKy': hocKy, 'capHoc': capHoc, 'tuTuan': tuTuan ?? 0, 'denTuan': denTuan ?? 0, 'force': force},
+      args: {'hocKy': resolvedHocKy, 'capHoc': resolvedCapHoc, 'tuTuan': tuTuan ?? 0, 'denTuan': denTuan ?? 0, 'force': force},
     );
   }
 
@@ -1126,8 +1131,9 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
     InAppWebViewController? controller, {
     required String target, // 'so_diem' | 'diem_danh' | 'hanh_kiem'
     required bool lock,
-    int hocKy = 1,
+    int? hocKy,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
     return _runJs(
       controller,
       r'''
@@ -1142,7 +1148,7 @@ if (target === 'diem_danh') {
 const res = await window.__v2Call(callName, payload, 'POST', 10000, { mutation: true });
 return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
-      args: {'target': target, 'lock': lock, 'hocKy': hocKy},
+      args: {'target': target, 'lock': lock, 'hocKy': resolvedHocKy},
     );
   }
 
@@ -1469,10 +1475,12 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
   /// BGH: Tải dữ liệu Thống kê giáo dục toàn diện (Học sinh mọi trạng thái, Chế độ, Bán trú, Khu vực, TT25, PCGD)
   static Future<Map<String, dynamic>> fetchBghEducationStatistics(
     InAppWebViewController? controller, {
-    int hocKy = 1,
-    int capHoc = 2,
+    int? hocKy,
+    int? capHoc,
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
+    final resolvedCapHoc = capHoc ?? AppSharedDataStore.instance.capHoc;
     return _runJs(
       controller,
       r'''
@@ -1508,7 +1516,7 @@ return {
   totalStudents: students.length,
 };
 ''',
-      args: {'hocKy': hocKy, 'capHoc': capHoc, 'force': force},
+      args: {'hocKy': resolvedHocKy, 'capHoc': resolvedCapHoc, 'force': force},
     );
   }
 
@@ -1517,11 +1525,13 @@ return {
   /// danh sách tệp ký số, danh sách ký môn phụ Học bạ số và trạng thái chứng thư SmartCA.
   static Future<Map<String, dynamic>> fetchBghBatchTransferData(
     InAppWebViewController? controller, {
-    int hocKy = 1,
-    int capHoc = 2,
+    int? hocKy,
+    int? capHoc,
     int? tuan,
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
+    final resolvedCapHoc = capHoc ?? AppSharedDataStore.instance.capHoc;
     return _runJs(
       controller,
       r'''
@@ -1579,8 +1589,8 @@ return {
 };
 ''',
       args: {
-        'hocKy': hocKy,
-        'capHoc': capHoc,
+        'hocKy': resolvedHocKy,
+        'capHoc': resolvedCapHoc,
         'tuan': tuan ?? 0,
         'force': force,
       },
@@ -1752,10 +1762,12 @@ return {
   /// Danh sách Giáo viên toàn trường & Tổ bộ môn theo cấp học
   static Future<Map<String, dynamic>> fetchBghPcgdMatrix(
     InAppWebViewController? controller, {
-    int hocKy = 1,
-    int capHoc = 2,
+    int? hocKy,
+    int? capHoc,
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
+    final resolvedCapHoc = capHoc ?? AppSharedDataStore.instance.capHoc;
     return _runJs(
       controller,
       r'''
@@ -1786,7 +1798,7 @@ return {
   toBoMon: window.__v2ExtractList(toBmRes).slice(0, 80),
 };
 ''',
-      args: {'hocKy': hocKy, 'capHoc': capHoc, 'force': force},
+      args: {'hocKy': resolvedHocKy, 'capHoc': resolvedCapHoc, 'force': force},
     );
   }
 
@@ -1866,11 +1878,13 @@ return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' 
   static Future<Map<String, dynamic>> fetchNativeModuleData(
     InAppWebViewController? controller, {
     required String openClass,
-    int hocKy = 1,
-    int capHoc = 2,
+    int? hocKy,
+    int? capHoc,
     String lopId = '',
     bool force = false,
   }) {
+    final resolvedHocKy = hocKy ?? AppSharedDataStore.instance.hocKy;
+    final resolvedCapHoc = capHoc ?? AppSharedDataStore.instance.capHoc;
     return _runJs(
       controller,
       r"""
@@ -1966,8 +1980,8 @@ return {
 """,
       args: {
         'openClass': openClass,
-        'hocKy': hocKy,
-        'capHoc': capHoc,
+        'hocKy': resolvedHocKy,
+        'capHoc': resolvedCapHoc,
         'lopId': lopId,
         'force': force,
       },

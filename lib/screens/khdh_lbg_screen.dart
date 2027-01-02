@@ -173,9 +173,29 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   List<Map<String, dynamic>> _officialWeeks = const [];
   final TextEditingController _searchCtrl = TextEditingController();
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      _syncDefaultWeek();
+      setState(() {});
+      _loadOfficialWeeksSilent();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _syncDefaultWeek();
     _loadAutoCreatePref();
     _loadOfficialWeeksSilent();
@@ -201,6 +221,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _searchCtrl.dispose();
     super.dispose();
   }

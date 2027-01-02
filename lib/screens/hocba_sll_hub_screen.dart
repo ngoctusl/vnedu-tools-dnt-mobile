@@ -103,8 +103,25 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
     _loadThiDuaWeek(_thiDuaWeek);
   }
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
   void _onStoreChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      _thiDuaWeek = st.denTuan.clamp(1, 35);
+      setState(() {});
+      _loadThiDuaWeek(_thiDuaWeek);
+      return;
+    }
+    setState(() {});
   }
 
   @override

@@ -140,18 +140,26 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   }
 
   Future<void> _loadYearSnapshotAndRefresh() async {
-    final cached = await HoSoGiaoDucService.loadCachedFolderTree(namHoc: _namHoc);
-    if (mounted && cached.isNotEmpty && _rootFolders.isEmpty) {
-      setState(() => _rootFolders = cached);
+    try {
+      final cached = await HoSoGiaoDucService.loadCachedFolderTree(namHoc: _namHoc);
+      if (mounted && cached.isNotEmpty && _rootFolders.isEmpty) {
+        setState(() => _rootFolders = cached);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _treeError = e.toString());
     }
     await _loadFavorites();
     await _loadFolderTree(force: true);
   }
 
   Future<void> _bootstrap() async {
-    final cached = await HoSoGiaoDucService.loadCachedFolderTree(namHoc: _namHoc);
-    if (mounted && cached.isNotEmpty) {
-      setState(() => _rootFolders = cached);
+    try {
+      final cached = await HoSoGiaoDucService.loadCachedFolderTree(namHoc: _namHoc);
+      if (mounted && cached.isNotEmpty) {
+        setState(() => _rootFolders = cached);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _treeError = e.toString());
     }
     await Future.wait([
       _loadFavorites(),
@@ -1602,6 +1610,33 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
                     : ListView(
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
                         children: [
+                          if (_treeError != null) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: cs.errorContainer.withOpacity(0.55),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: cs.error.withOpacity(0.4)),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.error_outline_rounded, size: 18, color: cs.error),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _treeError!,
+                                      style: TextStyle(fontSize: 12, color: cs.onErrorContainer),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => _loadFolderTree(force: true),
+                                    child: const Text('Thử lại'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           if (subfolders.isNotEmpty) ...[
                             Padding(
                               padding: const EdgeInsets.only(bottom: 6),

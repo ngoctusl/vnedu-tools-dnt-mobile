@@ -77,19 +77,35 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     }
   }
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
-    bool changed = false;
-    if (_hocKy != st.hocKy) {
+    final ctxChanged = _lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _hocKy != st.hocKy;
+    if (ctxChanged) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       _hocKy = st.hocKy;
-      changed = true;
+      _hasLoaded = false;
+      _lopMon = [];
+      _thieuDiem = [];
+      _gsDiemGv = [];
+      _hocBaMon = [];
+      _selectedLopId = '';
+      setState(() {});
+      if (!_loadingAudit && widget.openTrigger > 0) {
+        _loadGradeAudit();
+      }
+      return;
     }
     if (!_hasLoaded && st.gvbmAuditData.isNotEmpty) {
       _hydrateFromStore(st);
-      changed = true;
+      setState(() {});
     }
-    if (changed) setState(() {});
   }
 
   @override
@@ -98,8 +114,16 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     _tabCtrl = TabController(length: 4, vsync: this);
     final st = AppSharedDataStore.instance;
     _hocKy = st.hocKy;
+    _lastStoreEpoch = st.sessionEpoch;
+    _lastStoreNamHoc = st.namHoc;
     _hydrateFromStore(st);
     st.addListener(_onSharedStoreChanged);
+    st.ensurePrefsLoaded().then((_) {
+      if (!mounted) return;
+      if (_hocKy != st.hocKy) {
+        setState(() => _hocKy = st.hocKy);
+      }
+    });
     _loadSavedSheets();
   }
 

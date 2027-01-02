@@ -507,9 +507,34 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   final TextEditingController _searchMineCtrl = TextEditingController();
   final TextEditingController _searchReviewCtrl = TextEditingController();
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      setState(() {
+        _myItems = [];
+        _reviewItems = [];
+        _commentBlocks = [];
+        _errorMsg = null;
+        _listErrorMsg = null;
+      });
+      if (!_loadingInit && !_loadingList) _loadAll();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _applyOpenPreset(triggerSetState: false);
     _loadSettingsAndInit();
   }
@@ -589,6 +614,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _searchMineCtrl.dispose();
     _searchReviewCtrl.dispose();
     super.dispose();

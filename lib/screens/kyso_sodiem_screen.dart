@@ -44,6 +44,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   Completer<void>? _pollWakeup;
   bool _showSmartCaConfig = false;
   String? _error;
+  String? _partialError;
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
   String? _signError;
   String _lastServerHint = '';
   String _signProgressText = '';
@@ -55,10 +59,31 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   final Map<String, Map<String, dynamic>> _monPhuCache = {};
   final Set<String> _monPhuLoadingIds = {};
 
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      setState(() {
+        _items = [];
+        _selectedIds.clear();
+        _monPhuCache.clear();
+        _error = null;
+        _partialError = null;
+      });
+      if (!_signing) _loadList();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _initAndLoad();
   }
 
@@ -103,6 +128,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     _accountCtrl.dispose();
     _seriCtrl.dispose();
@@ -245,6 +271,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     setState(() {
       _loading = true;
       _error = null;
+      _partialError = null;
       _selectedIds.clear();
       _monPhuCache.clear();
       _monPhuLoadingIds.clear();
@@ -260,7 +287,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           'giaoVienId': _giaoVienId,
           'objectType': '33',
           'capHoc': AppSharedDataStore.instance.capHoc.toString(),
-          'limit': '50',
+          'limit': '500',
         }),
       ),
     );
@@ -310,6 +337,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
       setState(() {
         _items = combined;
         _loading = false;
+        _partialError = (firstError != null && firstError.isNotEmpty) ? firstError : null;
         if (_accountCtrl.text.trim().isNotEmpty && _seriCtrl.text.trim().isNotEmpty) {
           _showSmartCaConfig = false;
         }
@@ -850,7 +878,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                 'giaoVienId': _giaoVienId,
                 'objectType': '33',
                 'capHoc': AppSharedDataStore.instance.capHoc.toString(),
-                'limit': '50',
+                'limit': '500',
               });
               if (!mounted || _cancelRequested) break;
               if (listChk['ok'] == true && listChk['items'] is List) {
@@ -1453,6 +1481,32 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             ),
           ),
 
+        if (_partialError != null && _error == null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: cs.errorContainer.withOpacity(0.55),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: cs.error.withOpacity(0.4)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, size: 18, color: cs.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _partialError!,
+                    style: TextStyle(fontSize: 12, color: cs.onErrorContainer),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _loadList,
+                  child: const Text('Thử lại'),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
@@ -1469,10 +1523,22 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                               style: TextStyle(color: cs.onSurfaceVariant),
                             ),
                             const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed: widget.onOpenVnEduWeb,
-                              icon: const Icon(Icons.language_rounded),
-                              label: const Text('Mở tab vnEdu'),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: _loadList,
+                                  icon: const Icon(Icons.refresh_rounded),
+                                  label: const Text('Thử lại'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: widget.onOpenVnEduWeb,
+                                  icon: const Icon(Icons.language_rounded),
+                                  label: const Text('Mở tab vnEdu'),
+                                ),
+                              ],
                             ),
                           ],
                         ),

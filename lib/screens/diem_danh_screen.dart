@@ -153,9 +153,31 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
   int _lastHandledFaceSyncTrigger = 0;
   Map<String, dynamic>? _queuedFaceSync;
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _lastStoreHocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      _lastStoreHocKy = st.hocKy;
+      setState(() {
+        _lops = [];
+        _students = [];
+      });
+      if (widget.openTrigger > 0) _initData();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     StudentAvatarCache.instance.ensureLoaded();
     _loadScheduleState();
     if (widget.openTrigger > 0) {
@@ -289,6 +311,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _dayScrollController.dispose();
     _searchController.dispose();
     super.dispose();
