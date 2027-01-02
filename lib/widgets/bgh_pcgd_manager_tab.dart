@@ -148,16 +148,48 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
   final Map<String, String> _rowStatusMsg = {};
   final Map<String, bool> _rowStatusOk = {};
 
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  bool _storeListenerAttached = false;
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_lastStoreEpoch != st.sessionEpoch ||
+        _lastStoreNamHoc != st.namHoc ||
+        _hocKy != st.hocKy) {
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
+      setState(() {
+        _hocKy = st.hocKy;
+        _hasLoaded = false;
+        _allRows = [];
+        _allTeachers = [];
+        _rowStatusMsg.clear();
+        _rowStatusOk.clear();
+        _error = null;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _hocKy = widget.hocKy;
     _selectedCapHoc = widget.defaultCapHoc > 0 ? widget.defaultCapHoc : 2;
     final st = AppSharedDataStore.instance;
+    _lastStoreEpoch = st.sessionEpoch;
+    _lastStoreNamHoc = st.namHoc;
     st.ensurePrefsLoaded().then((_) {
       if (!mounted) return;
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       if (_hocKy != st.hocKy) {
         setState(() => _hocKy = st.hocKy);
+      }
+      if (!_storeListenerAttached) {
+        st.addListener(_onSharedStoreChanged);
+        _storeListenerAttached = true;
       }
     });
   }
@@ -172,6 +204,9 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
 
   @override
   void dispose() {
+    if (_storeListenerAttached) {
+      AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    }
     _searchCtrl.dispose();
     super.dispose();
   }

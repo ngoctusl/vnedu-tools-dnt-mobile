@@ -172,8 +172,25 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     _initBatchDefaults(preserveUserEdits: true);
   }
 
+  static const int _kTabIndex = 23;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  bool _needsReload = false;
+  bool _storeListenerAttached = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      if (!_loading) _loadHomeroom();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -192,6 +209,12 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       _banTru = [];
       _sucKhoe = [];
       setState(() {});
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       if (!_loading && widget.openTrigger > 0) {
         _loadHomeroom();
       }
@@ -226,11 +249,17 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     _lastStoreEpoch = st.sessionEpoch;
     _lastStoreNamHoc = st.namHoc;
     _hydrateFromStore(st);
-    st.addListener(_onSharedStoreChanged);
+    st.addTabListener(_onActiveTabChanged);
     st.ensurePrefsLoaded().then((_) {
       if (!mounted) return;
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       if (_hocKy != st.hocKy) {
         setState(() => _hocKy = st.hocKy);
+      }
+      if (!_storeListenerAttached) {
+        st.addListener(_onSharedStoreChanged);
+        _storeListenerAttached = true;
       }
     });
     _loadMonthlyMealLog();
@@ -242,7 +271,11 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
       final ver = _currentDomainVer();
       final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
-      if ((_students.isEmpty || dirty) && !_loading) {
+      if ((_needsReload || _students.isEmpty || dirty) && !_loading) {
+        if (_needsReload) {
+          _needsReload = false;
+          _resetScrollToTop();
+        }
         _seenDomainVer = ver;
         _loadHomeroom();
       } else {
@@ -253,7 +286,10 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
 
   @override
   void dispose() {
-    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
+    if (_storeListenerAttached) {
+      AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    }
     _tabCtrl.dispose();
     _sllCtrl.dispose();
     super.dispose();
@@ -265,6 +301,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
   }
 
   Future<void> _loadHomeroom({bool force = false, String? lopId}) async {
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loading = true;
       _error = null;
@@ -275,7 +312,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       selectedLopId: lopId ?? (_activeLopId.isNotEmpty ? _activeLopId : null),
       force: force,
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] != true) {
       setState(() {
         _loading = false;

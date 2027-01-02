@@ -37,9 +37,25 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   final Set<String> _selectedBlockIds = <String>{};
   ReportRoleGroup? _dispatchRoleFilter; // null = theo đúng thẩm quyền vai trò của tôi
 
+  static const int _kTabIndex = 20;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
   int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _loadAll();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -50,6 +66,12 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
       _lastStoreEpoch = st.sessionEpoch;
       _lastStoreNamHoc = st.namHoc;
       _lastStoreHocKy = st.hocKy;
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       _loadAll();
     }
   }
@@ -58,6 +80,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 6, vsync: this);
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _loadAll();
   }
@@ -66,18 +89,24 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   void didUpdateWidget(covariant ReportBuilderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+      }
       _loadAll();
     }
   }
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadAll() async {
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() => _loading = true);
     try {
       final results = await Future.wait([
@@ -86,7 +115,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
         ReportDataAggregator.loadSavedDrafts(),
         LegalStandardsService.instance.ensureLoaded(),
       ]);
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
       setState(() {
         _snap = results[0] as ReportAppSnapshot;
         _defaultHeader = results[1] as ReportHeaderConfig;

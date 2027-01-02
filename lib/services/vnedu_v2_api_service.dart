@@ -295,13 +295,19 @@ if (window.__v2CoreVer !== 8) {
         let parsed = null;
         try { parsed = JSON.parse(trimmed); } catch (_) { parsed = trimmed.slice(0, 600); }
         const logicalFail = parsed && typeof parsed === 'object' && parsed.success === false && !Array.isArray(parsed.data) && !Array.isArray(parsed.aRoot);
+        const httpErr = !resp.ok
+          ? `[${callName}] HTTP ${resp.status}${typeof parsed === 'string' && parsed ? ': ' + parsed.slice(0, 140) : ''}`
+          : '';
+        const logicErr = logicalFail
+          ? `[${callName}] HTTP ${resp.status}: ${String(parsed.msg || parsed.message || parsed.error || 'Yêu cầu bị từ chối')}`
+          : '';
         return {
           ok: resp.ok && !logicalFail,
           status: resp.status,
           call: callName,
           data: parsed,
           transient: resp.status >= 500 || resp.status === 429,
-          error: logicalFail ? String(parsed.msg || parsed.message || parsed.error || 'Yêu cầu bị từ chối') : '',
+          error: logicErr || httpErr,
         };
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
@@ -309,7 +315,7 @@ if (window.__v2CoreVer !== 8) {
           ok: false,
           call: callName,
           transient: !isAbort,
-          error: isAbort ? `Quá thời gian phản hồi (${callName})` : String(err && err.message ? err.message : err),
+          error: isAbort ? `[${callName}] Quá thời gian phản hồi` : `[${callName}] ${String(err && err.message ? err.message : err)}`,
         };
       } finally {
         if (timer) clearTimeout(timer);
@@ -410,10 +416,12 @@ if (window.__v2CoreVer !== 8) {
       };
     }
 
+    final int startEpoch = AppSharedDataStore.instance.sessionEpoch;
     final isRead = _isReadOnlyBody(bodyJs);
     final canRetry = allowRetry ?? isRead;
-    final String? effectiveDedupeKey =
-        dedupeKey ?? (isRead ? '${bodyJs.hashCode}:${jsonEncode(args)}' : null);
+    final String? effectiveDedupeKey = dedupeKey != null
+        ? 'ep$startEpoch:$dedupeKey'
+        : (isRead ? 'ep$startEpoch:${bodyJs.hashCode}:${jsonEncode(args)}' : null);
 
     if (effectiveDedupeKey != null &&
         _dartInflight.containsKey(effectiveDedupeKey)) {
@@ -475,6 +483,13 @@ if (window.__v2CoreVer !== 8) {
             mapped = Map<String, dynamic>.from(jsonDecode(val) as Map);
           } else {
             mapped = {'ok': true, 'data': val};
+          }
+          if (AppSharedDataStore.instance.sessionEpoch != startEpoch) {
+            return {
+              'ok': false,
+              'stale': true,
+              'error': 'Phiên dữ liệu đã thay đổi, hủy phản hồi cũ.',
+            };
           }
           if (mapped['ok'] == false &&
               mapped['transient'] == true &&

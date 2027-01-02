@@ -24,6 +24,7 @@ class InputSanitizer {
 
   static final RegExp _controlChars = RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
   static final RegExp _dmyPattern = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$');
+  static final RegExp _ymdPattern = RegExp(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})');
 
   /// Chuẩn hóa chuỗi nhập liệu: loại ký tự điều khiển và giới hạn độ dài.
   /// Đặt [preserveLeadingIndent] = true cho ô soạn thảo cần giữ khoảng trắng đầu dòng.
@@ -83,7 +84,66 @@ class InputSanitizer {
     return (value * factor).round() / factor;
   }
 
-  /// Chuyển đổi ngày tháng nội bộ sang ISO-8601 UTC.
+  /// Chuẩn hóa ngày thuần (calendar date) sang YYYY-MM-DD không dịch múi giờ UTC+7.
+  /// Tương thích ngược cả YYYY-MM-DD, YYYY/MM/DD và dd/MM/yyyy (hoặc dd-MM-yyyy).
+  static String? normalizeCalendarDate(dynamic raw) {
+    final dt = parseCalendarDate(raw);
+    if (dt == null) return null;
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// Phân tích ngày thuần (local DateTime y/m/d, không .toUtc() để tránh lệch ngày UTC+7).
+  static DateTime? parseCalendarDate(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) {
+      return DateTime(raw.year, raw.month, raw.day);
+    }
+    final text = raw.toString().trim();
+    if (text.isEmpty) return null;
+    final ymd = _ymdPattern.firstMatch(text);
+    if (ymd != null) {
+      final y = int.tryParse(ymd.group(1)!);
+      final m = int.tryParse(ymd.group(2)!);
+      final d = int.tryParse(ymd.group(3)!);
+      if (y != null && m != null && d != null && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        final candidate = DateTime(y, m, d);
+        if (candidate.year == y && candidate.month == m && candidate.day == d) {
+          return candidate;
+        }
+      }
+    }
+    final dmy = _dmyPattern.firstMatch(text);
+    if (dmy != null) {
+      final d = int.tryParse(dmy.group(1)!);
+      final m = int.tryParse(dmy.group(2)!);
+      final y = int.tryParse(dmy.group(3)!);
+      if (y != null && m != null && d != null && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        final candidate = DateTime(y, m, d);
+        if (candidate.year == y && candidate.month == m && candidate.day == d) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Kiểm tra khoảng ngày thuần YYYY-MM-DD (không dịch UTC+7).
+  static ApiResult<bool> validateCalendarDateRange(dynamic startRaw, dynamic endRaw) {
+    final s = normalizeCalendarDate(startRaw);
+    final e = normalizeCalendarDate(endRaw);
+    if (s == null || e == null) {
+      return ApiResult.failure('Định dạng ngày không hợp lệ (hỗ trợ YYYY-MM-DD hoặc dd/MM/yyyy).');
+    }
+    if (s.compareTo(e) > 0) {
+      return ApiResult.failure('Ngày bắt đầu ($s) không được lớn hơn ngày kết thúc ($e).');
+    }
+    return ApiResult.success(true);
+  }
+
+  /// Chuyển đổi mốc thời gian đồng bộ sang ISO-8601 UTC (chỉ dùng cho sync timestamp).
   static String toIsoUtc(DateTime dt) => dt.toUtc().toIso8601String();
 
   /// Bộ phân tích ngày tháng tương thích ngược (ISO-8601, timestamp ms, dd/MM/yyyy).

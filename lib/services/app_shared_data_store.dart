@@ -155,10 +155,30 @@ class AppSharedDataStore extends ChangeNotifier {
   int get kySoTotalPending => kySoGvbmPending + kySoGvcnReady + kySoBghPending;
   int get giaoAnTotalPending => giaoAnUnsignedGv + giaoAnPendingReview + giaoAnRejected + giaoAnDraft;
 
+  int _activeTabIndex = 0;
+  int get activeTabIndex => _activeTabIndex;
+  final List<VoidCallback> _tabListeners = <VoidCallback>[];
+  void addTabListener(VoidCallback cb) => _tabListeners.add(cb);
+  void removeTabListener(VoidCallback cb) => _tabListeners.remove(cb);
+  void setActiveTabIndex(int index) {
+    if (_activeTabIndex == index) return;
+    _activeTabIndex = index;
+    scheduleMicrotask(() {
+      for (final cb in List<VoidCallback>.from(_tabListeners)) {
+        cb();
+      }
+    });
+  }
+
+  /// Hook đồng bộ để SharedSyncHubService xóa sạch state tạm ngay khi đổi phiên.
+  VoidCallback? onSessionEpochBumped;
+
   int _sessionEpoch = 0;
   int get sessionEpoch => _sessionEpoch;
   int bumpSessionEpoch() {
     _sessionEpoch++;
+    VnEduV2ApiService.clearDartInflight();
+    onSessionEpochBumped?.call();
     notifyListeners();
     return _sessionEpoch;
   }
@@ -168,6 +188,8 @@ class AppSharedDataStore extends ChangeNotifier {
   /// Reset triệt để toàn bộ Singleton & RAM cache khi người dùng đổi tài khoản vnEdu mới.
   Future<void> resetAllForAccountSwitch({bool notify = true}) async {
     _sessionEpoch++;
+    VnEduV2ApiService.clearDartInflight();
+    onSessionEpochBumped?.call();
     _prefsLoaded = false;
     _syncing = false;
     _morningSyncing = false;

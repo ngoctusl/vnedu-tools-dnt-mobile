@@ -45,10 +45,33 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
   bool _adminFormInitialized = false;
 
 
+  static const int _kTabIndex = 25;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _adminFormInitialized = false;
+      _syncControllersFromStore();
+      if (_store.hoSoGv.isEmpty && !_store.isSyncing && !_loadingProfile) {
+        _syncSharedStore(force: false);
+      }
+      setState(() {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 2, vsync: this);
+    _store.addTabListener(_onActiveTabChanged);
     _store.addListener(_onStoreChanged);
     _syncControllersFromStore();
   }
@@ -67,6 +90,12 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
       _lastStoreNamHoc = st.namHoc;
       _lastStoreHocKy = st.hocKy;
       _adminFormInitialized = false;
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       _syncControllersFromStore();
       setState(() {});
       return;
@@ -92,6 +121,11 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
   void didUpdateWidget(covariant SchoolInfoHubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+        _syncControllersFromStore();
+      }
       if (_store.hoSoGv.isEmpty && !_store.isSyncing && !_loadingProfile) {
         _syncSharedStore(force: false);
       }
@@ -100,6 +134,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
 
   @override
   void dispose() {
+    _store.removeTabListener(_onActiveTabChanged);
     _store.removeListener(_onStoreChanged);
     _tabCtrl.dispose();
     _schoolCtrl.dispose();

@@ -25,6 +25,11 @@ class _HubCacheEntry {
 class SharedSyncHubService {
   SharedSyncHubService._() {
     _lastSessionEpoch = AppSharedDataStore.instance.sessionEpoch;
+    AppSharedDataStore.instance.onSessionEpochBumped = () {
+      _lastSessionEpoch = AppSharedDataStore.instance.sessionEpoch;
+      clearAllToolStates();
+      clearAll();
+    };
     AppSharedDataStore.instance.addListener(_onStoreChanged);
   }
   static final SharedSyncHubService instance = SharedSyncHubService._();
@@ -60,7 +65,12 @@ class SharedSyncHubService {
     _toolNamespaces.remove(namespace);
   }
 
-  /// Kiểm tra một action đọc/ghi đang chạy (chống race condition khi bấm liên tiếp).
+  /// Xóa sạch toàn bộ state tạm của mọi namespace khi bumpSessionEpoch().
+  void clearAllToolStates() {
+    _toolNamespaces.clear();
+  }
+
+  /// Kiểm tra một action đọc/ghi đang chạy trong đúng sessionEpoch hiện tại (chống chặn nhầm phiên mới).
   bool isActionInFlight(String action, Map<String, dynamic> payload) {
     final key = _buildKey(action, payload);
     return _inFlight.containsKey(key) || _rawInFlight.containsKey(key);
@@ -182,20 +192,26 @@ class SharedSyncHubService {
   }
 
   static String _buildKey(String action, Map<String, dynamic> payload) {
-    final ctx = _contextPrefix();
-    if (payload.isEmpty) return '$action@@$ctx';
+    final st = AppSharedDataStore.instance;
+    final isFullYearLbg = action == 'SYNC_UPGA_FROM_LBG' ||
+        (payload['hocKy']?.toString().toUpperCase() == 'ALL');
+    final ctx = isFullYearLbg
+        ? '${st.sessionEpoch}|${st.namHoc}|ALL|${st.capHoc}'
+        : _contextPrefix();
+    final suffix = isFullYearLbg ? '::ALL' : '';
+    if (payload.isEmpty) return '$action@@$ctx$suffix';
     final clean = Map<String, dynamic>.from(payload)
       ..remove('forceRefresh')
       ..remove('forceFullRescan');
-    if (clean.isEmpty) return '$action@@$ctx';
+    if (clean.isEmpty) return '$action@@$ctx$suffix';
     try {
       final sortedKeys = clean.keys.toList()..sort();
       final ordered = <String, dynamic>{
         for (final k in sortedKeys) k: clean[k],
       };
-      return '$action@@$ctx::${jsonEncode(ordered)}';
+      return '$action@@$ctx::${jsonEncode(ordered)}$suffix';
     } catch (_) {
-      return '$action@@$ctx::${clean.toString()}';
+      return '$action@@$ctx::${clean.toString()}$suffix';
     }
   }
 
@@ -251,7 +267,14 @@ class SharedSyncHubService {
       }
     }
 
-    final future = fetcher();
+    final future = fetcher().timeout(
+      const Duration(seconds: 30),
+      onTimeout: () => <String, dynamic>{
+        'ok': false,
+        'timeout': true,
+        'error': '[$action] Quá thời gian phản hồi (30s).',
+      },
+    );
     _inFlight[key] = future;
     try {
       final res = await future;
@@ -297,7 +320,14 @@ class SharedSyncHubService {
       }
     }
 
-    final future = fetcher();
+    final future = fetcher().timeout(
+      const Duration(seconds: 30),
+      onTimeout: () => <String, dynamic>{
+        'ok': false,
+        'timeout': true,
+        'error': '[$action] Quá thời gian phản hồi (30s).',
+      },
+    );
     _rawInFlight[key] = future;
     try {
       final res = await future;

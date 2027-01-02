@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
 import '../services/app_shared_data_store.dart';
+import '../utils/input_sanitizer.dart';
 import '../services/teacher_gradebook_service.dart';
 
 /// Trung tâm GVBM 2.1 (Gói GVBM — 100% API xác thực + mở nhanh phân hệ vnEdu):
@@ -77,8 +78,25 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     }
   }
 
+  static const int _kTabIndex = 22;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  bool _needsReload = false;
+  bool _storeListenerAttached = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      if (!_loadingAudit) _loadGradeAudit();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -97,6 +115,12 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       _hocBaMon = [];
       _selectedLopId = '';
       setState(() {});
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       if (!_loadingAudit && widget.openTrigger > 0) {
         _loadGradeAudit();
       }
@@ -117,11 +141,17 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     _lastStoreEpoch = st.sessionEpoch;
     _lastStoreNamHoc = st.namHoc;
     _hydrateFromStore(st);
-    st.addListener(_onSharedStoreChanged);
+    st.addTabListener(_onActiveTabChanged);
     st.ensurePrefsLoaded().then((_) {
       if (!mounted) return;
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       if (_hocKy != st.hocKy) {
         setState(() => _hocKy = st.hocKy);
+      }
+      if (!_storeListenerAttached) {
+        st.addListener(_onSharedStoreChanged);
+        _storeListenerAttached = true;
       }
     });
     _loadSavedSheets();
@@ -133,7 +163,11 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
       final ver = _currentDomainVer();
       final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
-      if ((_lopMon.isEmpty || dirty) && !_loadingAudit) {
+      if ((_needsReload || _lopMon.isEmpty || dirty) && !_loadingAudit) {
+        if (_needsReload) {
+          _needsReload = false;
+          _resetScrollToTop();
+        }
         _seenDomainVer = ver;
         _loadGradeAudit();
       }
@@ -143,7 +177,10 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
 
   @override
   void dispose() {
-    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
+    if (_storeListenerAttached) {
+      AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    }
     _tabCtrl.dispose();
     _sllCtrl.dispose();
     super.dispose();
@@ -155,6 +192,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   }
 
   Future<void> _loadGradeAudit({bool force = false}) async {
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loadingAudit = true;
       _auditError = null;
@@ -165,7 +203,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       capHoc: AppSharedDataStore.instance.capHoc,
       force: force,
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] != true) {
       setState(() {
         _loadingAudit = false;
@@ -724,7 +762,10 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
               .whereType<double>()
               .toList();
           if (txScores.isNotEmpty) {
-            final txAvg = txScores.reduce((a, b) => a + b) / txScores.length;
+            final txAvg = InputSanitizer.roundFixed(
+              InputSanitizer.safeDivide(txScores.reduce((a, b) => a + b), txScores.length),
+              decimals: 2,
+            );
             parts.add('TX TB: ${txAvg.toStringAsFixed(1)}');
           }
           if (row.gk.trim().isNotEmpty) parts.add('GK: ${row.gk.trim()}');
@@ -748,15 +789,22 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         final vCk = GradeStudentRow.parseScore(row.ck);
         double maxDrop = 0;
         String dropText = '';
-        if (vGk != null && vCk != null && (vGk - vCk) >= 1.5) {
-          maxDrop = vGk - vCk;
-          dropText =
-              'GK ${vGk.toStringAsFixed(1)} → CK ${vCk.toStringAsFixed(1)} (-${maxDrop.toStringAsFixed(1)}đ)';
+        if (vGk != null && vCk != null) {
+          final gkCkDrop = InputSanitizer.roundFixed(vGk - vCk, decimals: 2);
+          if (gkCkDrop >= 1.5) {
+            maxDrop = gkCkDrop;
+            dropText =
+                'GK ${vGk.toStringAsFixed(1)} → CK ${vCk.toStringAsFixed(1)} (-${maxDrop.toStringAsFixed(1)}đ)';
+          }
         }
         if (txVals.isNotEmpty && vGk != null) {
-          final txAvg = txVals.reduce((a, b) => a + b) / txVals.length;
-          if ((txAvg - vGk) >= 1.5 && (txAvg - vGk) > maxDrop) {
-            maxDrop = txAvg - vGk;
+          final txAvg = InputSanitizer.roundFixed(
+            InputSanitizer.safeDivide(txVals.reduce((a, b) => a + b), txVals.length),
+            decimals: 2,
+          );
+          final txGkDrop = InputSanitizer.roundFixed(txAvg - vGk, decimals: 2);
+          if (txGkDrop >= 1.5 && txGkDrop > maxDrop) {
+            maxDrop = txGkDrop;
             dropText =
                 'TX TB ${txAvg.toStringAsFixed(1)} → GK ${vGk.toStringAsFixed(1)} (-${maxDrop.toStringAsFixed(1)}đ)';
           }

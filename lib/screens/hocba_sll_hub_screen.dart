@@ -94,11 +94,30 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
   final TextEditingController _recordPointCtrl = TextEditingController(text: '2');
   List<Map<String, dynamic>> _cardLogs = const [];
 
+  static const int _kTabIndex = 26;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      if (!_loading) _loadHocBaAndCert(force: true);
+      _loadThiDuaWeek(_thiDuaWeek);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 3, vsync: this);
     _thiDuaWeek = _store.denTuan.clamp(1, 35);
+    _store.addTabListener(_onActiveTabChanged);
     _store.addListener(_onStoreChanged);
     _loadThiDuaWeek(_thiDuaWeek);
   }
@@ -117,8 +136,18 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
       _lastStoreNamHoc = st.namHoc;
       _lastStoreHocKy = st.hocKy;
       _thiDuaWeek = st.denTuan.clamp(1, 35);
+      _monPhuList = [];
+      _ketChuyenStatus = null;
+      _error = null;
       setState(() {});
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       _loadThiDuaWeek(_thiDuaWeek);
+      if (!_loading) _loadHocBaAndCert(force: true);
       return;
     }
     setState(() {});
@@ -130,9 +159,13 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
       final ver = _currentDomainVer();
       final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
-      if (((_monPhuList.isEmpty && _certInfo.isEmpty) || dirty) && !_loading) {
+      if ((_needsReload || (_monPhuList.isEmpty && _certInfo.isEmpty) || dirty) && !_loading) {
+        if (_needsReload) {
+          _needsReload = false;
+          _resetScrollToTop();
+        }
         _seenDomainVer = ver;
-        _loadHocBaAndCert(force: dirty);
+        _loadHocBaAndCert(force: dirty || _needsReload);
       }
       _loadThiDuaWeek(_thiDuaWeek);
     }
@@ -140,6 +173,7 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
 
   @override
   void dispose() {
+    _store.removeTabListener(_onActiveTabChanged);
     _store.removeListener(_onStoreChanged);
     _tabCtrl.dispose();
     _sllCtrl.dispose();
@@ -156,6 +190,7 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
   }
 
   Future<void> _loadHocBaAndCert({bool force = true}) async {
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loading = true;
       _error = null;
@@ -170,7 +205,7 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
       ),
       VnEduV2ApiService.checkKySoCredentials(widget.getWebController(), force: force),
     ]);
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     final hb = results[0];
     final cert = results[1];
     setState(() {

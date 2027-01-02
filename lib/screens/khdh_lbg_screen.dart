@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/app_shared_data_store.dart';
+import '../services/shared_sync_hub_service.dart';
+import '../utils/input_sanitizer.dart';
+import '../utils/ppct_lookup_controller.dart';
 import 'package:flutter/services.dart';
 import '../services/auto_activity_log_service.dart';
 import '../services/offline_cache_service.dart';
@@ -173,9 +176,27 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   List<Map<String, dynamic>> _officialWeeks = const [];
   final TextEditingController _searchCtrl = TextEditingController();
 
+  static const int _kTabIndex = 6;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
   int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _syncDefaultWeek();
+      setState(() {});
+      _loadOfficialWeeksSilent();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -186,6 +207,12 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
       _lastStoreEpoch = st.sessionEpoch;
       _lastStoreNamHoc = st.namHoc;
       _lastStoreHocKy = st.hocKy;
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       _syncDefaultWeek();
       setState(() {});
       _loadOfficialWeeksSilent();
@@ -195,6 +222,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _syncDefaultWeek();
     _loadAutoCreatePref();
@@ -203,9 +231,10 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
 
   Future<void> _loadOfficialWeeksSilent() async {
     if (widget.onBridgeCall == null) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     try {
       final res = await widget.onBridgeCall!('MOBILE_LBG_GET_WEEKS', {});
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
       if (res['ok'] == true && res['weeks'] is List) {
         final list = (res['weeks'] as List)
             .whereType<Map>()
@@ -221,6 +250,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _searchCtrl.dispose();
     super.dispose();
@@ -466,10 +496,9 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
     int trangThai = kLbgTrangThaiLabels.containsKey(lesson.trangThai)
         ? lesson.trangThai
         : 0;
-    bool lookingUp = false;
+    final ppctCtrlHelper = PpctLookupController()
+      ..setManualTitle(tenBaiCtrl.text.trim().isNotEmpty);
     bool pushing = false;
-    Timer? ppctDebounce;
-    int ppctLookupSeq = 0;
 
     final existingClasses = widget.data.lessons
         .map((e) => e.lop)
@@ -632,25 +661,24 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                     if (v == null) return;
                                     lopCtrl.text = v;
                                     if (widget.onBridgeCall != null && ppctCtrl.text.trim().isNotEmpty) {
-                                      ppctDebounce?.cancel();
-                                      ppctDebounce = Timer(const Duration(milliseconds: 350), () async {
-                                        final tiet = ppctCtrl.text.trim();
-                                        if (tiet.isEmpty) return;
-                                        final seq = ++ppctLookupSeq;
-                                        if (ctx.mounted) setModalState(() => lookingUp = true);
-                                        final res = await widget.onBridgeCall!('MOBILE_LBG_LOOKUP_PPCT', {
-                                          'tuan': _weekNum(lesson.weekKey),
-                                          'lop': lopCtrl.text.trim(),
-                                          'mon': monCtrl.text.trim(),
-                                          'phanMon': lesson.phanMon,
-                                          'khoi': lesson.khoi,
-                                          'tiet': tiet,
-                                        });
-                                        if (!ctx.mounted || seq != ppctLookupSeq) return;
-                                        setModalState(() => lookingUp = false);
-                                        final tb = (res['tenBai'] ?? '').toString().trim();
-                                        if (res['ok'] == true && tb.isNotEmpty) tenBaiCtrl.text = tb;
-                                      });
+                                      ppctCtrlHelper.schedule(
+                                        delay: const Duration(milliseconds: 350),
+                                        fetcher: () async {
+                                          final res = await widget.onBridgeCall!('MOBILE_LBG_LOOKUP_PPCT', {
+                                            'tuan': _weekNum(lesson.weekKey),
+                                            'lop': lopCtrl.text.trim(),
+                                            'mon': monCtrl.text.trim(),
+                                            'phanMon': lesson.phanMon,
+                                            'khoi': lesson.khoi,
+                                            'tiet': ppctCtrl.text.trim(),
+                                          });
+                                          return PpctLookupOutcome.fromBridge(res);
+                                        },
+                                        onApplyTitle: (tb) => tenBaiCtrl.text = tb,
+                                        onStateChanged: () {
+                                          if (ctx.mounted) setModalState(() {});
+                                        },
+                                      );
                                     }
                                   },
                                 )
@@ -685,25 +713,24 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                     if (v == null) return;
                                     monCtrl.text = v;
                                     if (widget.onBridgeCall != null && ppctCtrl.text.trim().isNotEmpty) {
-                                      ppctDebounce?.cancel();
-                                      ppctDebounce = Timer(const Duration(milliseconds: 350), () async {
-                                        final tiet = ppctCtrl.text.trim();
-                                        if (tiet.isEmpty) return;
-                                        final seq = ++ppctLookupSeq;
-                                        if (ctx.mounted) setModalState(() => lookingUp = true);
-                                        final res = await widget.onBridgeCall!('MOBILE_LBG_LOOKUP_PPCT', {
-                                          'tuan': _weekNum(lesson.weekKey),
-                                          'lop': lopCtrl.text.trim(),
-                                          'mon': monCtrl.text.trim(),
-                                          'phanMon': lesson.phanMon,
-                                          'khoi': lesson.khoi,
-                                          'tiet': tiet,
-                                        });
-                                        if (!ctx.mounted || seq != ppctLookupSeq) return;
-                                        setModalState(() => lookingUp = false);
-                                        final tb = (res['tenBai'] ?? '').toString().trim();
-                                        if (res['ok'] == true && tb.isNotEmpty) tenBaiCtrl.text = tb;
-                                      });
+                                      ppctCtrlHelper.schedule(
+                                        delay: const Duration(milliseconds: 350),
+                                        fetcher: () async {
+                                          final res = await widget.onBridgeCall!('MOBILE_LBG_LOOKUP_PPCT', {
+                                            'tuan': _weekNum(lesson.weekKey),
+                                            'lop': lopCtrl.text.trim(),
+                                            'mon': monCtrl.text.trim(),
+                                            'phanMon': lesson.phanMon,
+                                            'khoi': lesson.khoi,
+                                            'tiet': ppctCtrl.text.trim(),
+                                          });
+                                          return PpctLookupOutcome.fromBridge(res);
+                                        },
+                                        onApplyTitle: (tb) => tenBaiCtrl.text = tb,
+                                        onStateChanged: () {
+                                          if (ctx.mounted) setModalState(() {});
+                                        },
+                                      );
                                     }
                                   },
                                 )
@@ -719,12 +746,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   const SizedBox(height: 12),
                   Builder(
                     builder: (_) {
-                      Future<void> runPpctLookup({bool silent = false}) async {
-                        if (widget.onBridgeCall == null) return;
-                        final tiet = ppctCtrl.text.trim();
-                        if (tiet.isEmpty) return;
-                        final seq = ++ppctLookupSeq;
-                        if (ctx.mounted) setModalState(() => lookingUp = true);
+                      Future<PpctLookupOutcome> fetchPpct() async {
                         final res = await widget.onBridgeCall!(
                           'MOBILE_LBG_LOOKUP_PPCT',
                           {
@@ -737,64 +759,91 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                 : lesson.mon,
                             'phanMon': lesson.phanMon,
                             'khoi': lesson.khoi,
-                            'tiet': tiet,
+                            'tiet': ppctCtrl.text.trim(),
                           },
                         );
-                        if (!ctx.mounted || seq != ppctLookupSeq) return;
-                        setModalState(() => lookingUp = false);
-                        final tb = (res['tenBai'] ?? '').toString().trim();
-                        if (res['ok'] == true && tb.isNotEmpty) {
-                          tenBaiCtrl.text = tb;
-                          if (!silent) _snack('Đã lấy tên bài từ PPCT vnEdu!');
-                        } else if (!silent) {
-                          _snack(
-                            (res['error'] ??
-                                    'Không thấy tên bài cho tiết PPCT $tiet.')
-                                .toString(),
-                            isError: true,
-                          );
-                        }
+                        return PpctLookupOutcome.fromBridge(res);
                       }
 
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: TextField(
-                              controller: ppctCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Tiết PPCT',
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: ppctCtrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Tiết PPCT',
+                                  ),
+                                  onChanged: (_) {
+                                    if (widget.onBridgeCall == null) return;
+                                    if (ppctCtrl.text.trim().isEmpty) {
+                                      ppctCtrlHelper.cancel();
+                                      if (ctx.mounted) setModalState(() {});
+                                      return;
+                                    }
+                                    ppctCtrlHelper.schedule(
+                                      delay: const Duration(milliseconds: 450),
+                                      fetcher: fetchPpct,
+                                      onApplyTitle: (tb) => tenBaiCtrl.text = tb,
+                                      onStateChanged: () {
+                                        if (ctx.mounted) setModalState(() {});
+                                      },
+                                    );
+                                  },
+                                ),
                               ),
-                              onChanged: (_) {
-                                ppctDebounce?.cancel();
-                                if (widget.onBridgeCall == null) return;
-                                final t = ppctCtrl.text.trim();
-                                if (t.isEmpty) return;
-                                ppctDebounce = Timer(
-                                  const Duration(milliseconds: 450),
-                                  () => runPpctLookup(silent: true),
-                                );
-                              },
-                            ),
+                              const SizedBox(width: 8),
+                              if (widget.onBridgeCall != null)
+                                FilledButton.tonalIcon(
+                                  onPressed: ppctCtrlHelper.isLoading
+                                      ? null
+                                      : () async {
+                                          if (ppctCtrl.text.trim().isEmpty) return;
+                                          await ppctCtrlHelper.runNow(
+                                            fetcher: fetchPpct,
+                                            onApplyTitle: (tb) {
+                                              tenBaiCtrl.text = tb;
+                                              _snack('Đã lấy tên bài từ PPCT vnEdu!');
+                                            },
+                                            onStateChanged: () {
+                                              if (ctx.mounted) setModalState(() {});
+                                            },
+                                            forceOverwrite: true,
+                                          );
+                                          if (ppctCtrlHelper.isError &&
+                                              ppctCtrlHelper.statusMessage.isNotEmpty) {
+                                            _snack(ppctCtrlHelper.statusMessage, isError: true);
+                                          }
+                                        },
+                                  icon: ppctCtrlHelper.isLoading
+                                      ? const SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.auto_fix_high_rounded, size: 17),
+                                  label: const Text('Tra tên bài'),
+                                ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          if (widget.onBridgeCall != null)
-                            FilledButton.tonalIcon(
-                              onPressed: lookingUp
-                                  ? null
-                                  : () {
-                                      ppctDebounce?.cancel();
-                                      runPpctLookup(silent: false);
-                                    },
-                              icon: lookingUp
-                                  ? const SizedBox(
-                                      width: 15,
-                                      height: 15,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    )
-                                  : const Icon(Icons.auto_fix_high_rounded, size: 17),
-                              label: const Text('Tra tên bài'),
+                          if (ppctCtrlHelper.statusMessage.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                ppctCtrlHelper.statusMessage,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: ppctCtrlHelper.isError
+                                      ? Colors.redAccent
+                                      : (ppctCtrlHelper.isLoading
+                                          ? Colors.blueAccent
+                                          : Colors.orange),
+                                ),
+                              ),
                             ),
                         ],
                       );
@@ -804,6 +853,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   TextField(
                     controller: tenBaiCtrl,
                     maxLines: 3,
+                    onChanged: (v) => ppctCtrlHelper.markManualTitle(v),
                     decoration: const InputDecoration(
                       labelText: 'Tên bài dạy / Nội dung',
                     ),
@@ -1012,7 +1062,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
         },
       ),
     );
-    ppctDebounce?.cancel();
+    ppctCtrlHelper.dispose();
   }
 
   // ==================== TẠO LBG TUẦN MỚI (THEO TUẦN CŨ / TKB VNEDU) ====================
@@ -1652,60 +1702,93 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                 onPressed: (submitting || previewLessons.isEmpty)
                                     ? null
                                     : () async {
-                                        setModalState(() => submitting = true);
-                                        if (widget.onSaveCustomLessons != null) {
-                                          await widget.onSaveCustomLessons!(
-                                            previewLessons,
-                                            replaceWeekKey: '$targetWeekNum',
-                                          );
+                                        if (previewLessons.isEmpty) {
+                                          _snack('Không thể tạo tuần có 0 tiết dạy.', isError: true);
+                                          return;
                                         }
-                                        String statusMsg =
-                                            'Đã lưu Tuần $targetWeekNum trên app!';
-                                        String logStatus = 'success';
-                                        if (widget.onBridgeCall != null) {
-                                          final wMeta =
-                                              findVnEduWeek(targetWeekNum);
-                                          await widget.onBridgeCall!(
-                                            'MOBILE_LBG_GEN_WEEK',
-                                            {
-                                              'tuan': targetWeekNum,
-                                              'tu_ngay':
-                                                  wMeta?['tu_ngay'] ?? '',
-                                              'den_ngay':
-                                                  wMeta?['den_ngay'] ?? '',
-                                            },
-                                          );
-                                          final saveRes =
-                                              await widget.onBridgeCall!(
-                                            'MOBILE_LBG_SAVE_WEEK',
-                                            {
-                                              'tuan': targetWeekNum,
-                                              'lessons': previewLessons
-                                                  .map((e) => e.toCustomJson())
-                                                  .toList(),
-                                            },
-                                          );
-                                          if (saveRes['ok'] == true) {
-                                            statusMsg =
-                                                'Đã tạo & lưu LBG Tuần $targetWeekNum lên vnEdu!';
-                                            await widget.onSyncLbgFromWeb();
-                                          } else {
-                                            logStatus = 'warning';
-                                            statusMsg =
-                                                'Đã tạo khung Tuần $targetWeekNum trên vnEdu & lưu chi tiết trên app.';
+                                        final alreadyHasWeek = _availableWeeks.any((w) => _weekNum(w) == targetWeekNum);
+                                        if (alreadyHasWeek) {
+                                          _snack('Tuần $targetWeekNum đã có dữ liệu LBG, không tạo trùng.', isError: true);
+                                          return;
+                                        }
+                                        final wMeta = findVnEduWeek(targetWeekNum);
+                                        final rawTu = (wMeta?['tu_ngay'] ?? '').toString();
+                                        final rawDen = (wMeta?['den_ngay'] ?? '').toString();
+                                        final normTu = InputSanitizer.normalizeCalendarDate(rawTu) ?? rawTu;
+                                        final normDen = InputSanitizer.normalizeCalendarDate(rawDen) ?? rawDen;
+                                        if (normTu.isNotEmpty && normDen.isNotEmpty) {
+                                          final rng = InputSanitizer.validateCalendarDateRange(normTu, normDen);
+                                          if (!rng.ok) {
+                                            _snack(rng.error ?? 'Khoảng ngày tuần không hợp lệ.', isError: true);
+                                            return;
                                           }
                                         }
-                                        await AutoActivityLogService.log(
-                                          category: 'lbg',
-                                          title:
-                                              'Tạo LBG Tuần $targetWeekNum dựa theo Tuần ${_weekNum(sourceWeekKey)}',
-                                          detail:
-                                              '${previewLessons.length} tiết • $statusMsg',
-                                          status: logStatus,
-                                        );
-                                        if (ctx.mounted) Navigator.pop(ctx);
-                                        _selectWeekByNum(targetWeekNum);
-                                        _snack(statusMsg);
+                                        final genPayload = <String, dynamic>{
+                                          'tuan': targetWeekNum,
+                                          'tu_ngay': normTu,
+                                          'den_ngay': normDen,
+                                        };
+                                        if (SharedSyncHubService.instance.isActionInFlight('MOBILE_LBG_GEN_WEEK', genPayload)) {
+                                          _snack('Đang xử lý tạo Tuần $targetWeekNum, vui lòng chờ...');
+                                          return;
+                                        }
+                                        setModalState(() => submitting = true);
+                                        try {
+                                          if (widget.onSaveCustomLessons != null) {
+                                            await widget.onSaveCustomLessons!(
+                                              previewLessons,
+                                              replaceWeekKey: '$targetWeekNum',
+                                            );
+                                          }
+                                          String statusMsg =
+                                              'Đã lưu Tuần $targetWeekNum trên app!';
+                                          String logStatus = 'success';
+                                          if (widget.onBridgeCall != null) {
+                                            final genRes = await widget.onBridgeCall!(
+                                              'MOBILE_LBG_GEN_WEEK',
+                                              genPayload,
+                                            ).timeout(const Duration(seconds: 30));
+                                            if (genRes['ok'] != true &&
+                                                (genRes['error'] ?? '').toString().trim().isNotEmpty) {
+                                              _snack('[MOBILE_LBG_GEN_WEEK] ${genRes['error']}', isError: true);
+                                            }
+                                            final saveRes = await widget.onBridgeCall!(
+                                              'MOBILE_LBG_SAVE_WEEK',
+                                              {
+                                                'tuan': targetWeekNum,
+                                                'lessons': previewLessons
+                                                    .map((e) => e.toCustomJson())
+                                                    .toList(),
+                                              },
+                                            ).timeout(const Duration(seconds: 30));
+                                            if (saveRes['ok'] == true) {
+                                              statusMsg =
+                                                  'Đã tạo & lưu LBG Tuần $targetWeekNum lên vnEdu!';
+                                              await widget.onSyncLbgFromWeb();
+                                            } else {
+                                              logStatus = 'warning';
+                                              final err = (saveRes['error'] ?? saveRes['msg'] ?? '').toString().trim();
+                                              statusMsg = err.isNotEmpty
+                                                  ? '[MOBILE_LBG_SAVE_WEEK] $err'
+                                                  : 'Đã tạo khung Tuần $targetWeekNum trên vnEdu & lưu chi tiết trên app.';
+                                            }
+                                          }
+                                          await AutoActivityLogService.log(
+                                            category: 'lbg',
+                                            title:
+                                                'Tạo LBG Tuần $targetWeekNum dựa theo Tuần ${_weekNum(sourceWeekKey)}',
+                                            detail:
+                                                '${previewLessons.length} tiết • $statusMsg',
+                                            status: logStatus,
+                                          );
+                                          if (ctx.mounted) Navigator.pop(ctx);
+                                          _selectWeekByNum(targetWeekNum);
+                                          _snack(statusMsg, isError: logStatus != 'success');
+                                        } catch (e) {
+                                          _snack('[MOBILE_LBG_SAVE_WEEK] Lỗi tạo tuần: $e', isError: true);
+                                        } finally {
+                                          if (ctx.mounted) setModalState(() => submitting = false);
+                                        }
                                       },
                                 icon: submitting
                                     ? const SizedBox(
@@ -1728,37 +1811,49 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                             onPressed: submitting || widget.onBridgeCall == null
                                 ? null
                                 : () async {
-                                    setModalState(() => submitting = true);
+                                    final alreadyHasWeek = _availableWeeks.any((w) => _weekNum(w) == targetWeekNum);
+                                    if (alreadyHasWeek) {
+                                      _snack('Tuần $targetWeekNum đã tồn tại trong LBG, không tạo trùng.', isError: true);
+                                      return;
+                                    }
                                     final wMeta = findVnEduWeek(targetWeekNum);
-                                    final res = await widget.onBridgeCall!(
-                                      'MOBILE_LBG_GEN_WEEK',
-                                      {
-                                        'tuan': targetWeekNum,
-                                        'tu_ngay': wMeta?['tu_ngay'] ?? '',
-                                        'den_ngay': wMeta?['den_ngay'] ?? '',
-                                      },
-                                    );
-                                    if (res['ok'] == true) {
-                                      await AutoActivityLogService.log(
-                                        category: 'lbg',
-                                        title:
-                                            'Tạo LBG Tuần $targetWeekNum theo TKB vnEdu',
-                                        detail: (res['msg'] ?? '').toString(),
-                                      );
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                      _snack((res['msg'] ??
-                                              'Đã tạo LBG Tuần $targetWeekNum thành công!')
-                                          .toString());
-                                      await widget.onSyncLbgFromWeb();
-                                      _selectWeekByNum(targetWeekNum);
-                                    } else {
-                                      setModalState(() => submitting = false);
-                                      _snack(
-                                        (res['error'] ??
-                                                'Không tạo được LBG tuần trên vnEdu.')
-                                            .toString(),
-                                        isError: true,
-                                      );
+                                    final rawTu = (wMeta?['tu_ngay'] ?? '').toString();
+                                    final rawDen = (wMeta?['den_ngay'] ?? '').toString();
+                                    final normTu = InputSanitizer.normalizeCalendarDate(rawTu) ?? rawTu;
+                                    final normDen = InputSanitizer.normalizeCalendarDate(rawDen) ?? rawDen;
+                                    setModalState(() => submitting = true);
+                                    try {
+                                      final res = await widget.onBridgeCall!(
+                                        'MOBILE_LBG_GEN_WEEK',
+                                        {
+                                          'tuan': targetWeekNum,
+                                          'tu_ngay': normTu,
+                                          'den_ngay': normDen,
+                                        },
+                                      ).timeout(const Duration(seconds: 30));
+                                      if (res['ok'] == true) {
+                                        await AutoActivityLogService.log(
+                                          category: 'lbg',
+                                          title:
+                                              'Tạo LBG Tuần $targetWeekNum theo TKB vnEdu',
+                                          detail: (res['msg'] ?? '').toString(),
+                                        );
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                        _snack((res['msg'] ??
+                                                'Đã tạo LBG Tuần $targetWeekNum thành công!')
+                                            .toString());
+                                        await widget.onSyncLbgFromWeb();
+                                        _selectWeekByNum(targetWeekNum);
+                                      } else {
+                                        _snack(
+                                          '[MOBILE_LBG_GEN_WEEK] ${(res['error'] ?? 'Không tạo được LBG tuần trên vnEdu.').toString()}',
+                                          isError: true,
+                                        );
+                                      }
+                                    } catch (e) {
+                                      _snack('[MOBILE_LBG_GEN_WEEK] Lỗi tạo tuần: $e', isError: true);
+                                    } finally {
+                                      if (ctx.mounted) setModalState(() => submitting = false);
                                     }
                                   },
                             icon: submitting

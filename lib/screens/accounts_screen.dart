@@ -67,9 +67,25 @@ class _AccountsScreenState extends State<AccountsScreen>
   Map<String, dynamic>? _adminScanResult;
   String? _adminScanError;
 
+  static const int _kTabIndex = 4;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
   int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      setState(() {});
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -80,6 +96,12 @@ class _AccountsScreenState extends State<AccountsScreen>
       _lastStoreEpoch = st.sessionEpoch;
       _lastStoreNamHoc = st.namHoc;
       _lastStoreHocKy = st.hocKy;
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       setState(() {});
     }
   }
@@ -88,6 +110,7 @@ class _AccountsScreenState extends State<AccountsScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _ssoCtrl = TextEditingController(text: widget.settings.ssoUrl);
     _refreshBgPermissions();
@@ -124,6 +147,7 @@ class _AccountsScreenState extends State<AccountsScreen>
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     _ssoCtrl.dispose();
@@ -3585,7 +3609,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.060)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.062)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),

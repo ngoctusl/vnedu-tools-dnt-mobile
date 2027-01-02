@@ -101,9 +101,27 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   static const String _kPrefLastScrollY = 'dnt_sdgv_last_scroll_y_v1';
   static const String _kPrefLastScrollX = 'dnt_sdgv_last_scroll_x_v1';
 
+  static const int _kTabIndex = 15;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
   int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    if (_tableLeftScrollCtrl.hasClients) _tableLeftScrollCtrl.jumpTo(0);
+    if (_tableRightScrollCtrl.hasClients) _tableRightScrollCtrl.jumpTo(0);
+    if (_tableHorizScrollCtrl.hasClients) _tableHorizScrollCtrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _loadTeachingConfig(reloadIfNeeded: true);
+      _refreshClassList();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -114,6 +132,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       _lastStoreEpoch = st.sessionEpoch;
       _lastStoreNamHoc = st.namHoc;
       _lastStoreHocKy = st.hocKy;
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       setState(() {});
     }
   }
@@ -121,6 +145,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _tableLeftScrollCtrl.addListener(() {
       if (_syncingTableScroll || !_tableRightScrollCtrl.hasClients) return;
@@ -186,6 +211,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _scrollSaveTimer?.cancel();
     if (_initialPrefsLoaded) {
@@ -205,6 +231,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (oldWidget.openTrigger != widget.openTrigger ||
         oldWidget.dashboardData.students.length !=
             widget.dashboardData.students.length) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+      }
       _loadTeachingConfig(reloadIfNeeded: true);
       _refreshClassList();
       _refreshOfflineOcrStatus();

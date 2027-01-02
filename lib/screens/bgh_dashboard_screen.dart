@@ -85,8 +85,25 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     _ketChuyen = res['ketChuyen'];
   }
 
+  static const int _kTabIndex = 24;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
+  bool _needsReload = false;
+  bool _storeListenerAttached = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      if (!_loading) _loadDashboard();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -110,6 +127,12 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       _pcgd = [];
       _error = null;
       setState(() {});
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       if (!_loading && widget.openTrigger > 0) {
         _loadDashboard();
       }
@@ -131,14 +154,20 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     _lastStoreEpoch = st.sessionEpoch;
     _lastStoreNamHoc = st.namHoc;
     _hydrateFromStore(st);
-    st.addListener(_onSharedStoreChanged);
+    st.addTabListener(_onActiveTabChanged);
     st.ensurePrefsLoaded().then((_) {
       if (!mounted) return;
+      _lastStoreEpoch = st.sessionEpoch;
+      _lastStoreNamHoc = st.namHoc;
       if (_hocKy != st.hocKy || _capHoc != st.capHoc) {
         setState(() {
           _hocKy = st.hocKy;
           _capHoc = st.capHoc;
         });
+      }
+      if (!_storeListenerAttached) {
+        st.addListener(_onSharedStoreChanged);
+        _storeListenerAttached = true;
       }
     });
   }
@@ -149,7 +178,11 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
       final ver = _currentDomainVer();
       final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
-      if ((_tkNhapDiem.isEmpty || dirty) && !_loading) {
+      if ((_needsReload || _tkNhapDiem.isEmpty || dirty) && !_loading) {
+        if (_needsReload) {
+          _needsReload = false;
+          _resetScrollToTop();
+        }
         _seenDomainVer = ver;
         _loadDashboard();
       }
@@ -158,7 +191,10 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
 
   @override
   void dispose() {
-    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
+    if (_storeListenerAttached) {
+      AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
+    }
     _tabCtrl.dispose();
     _logSearchCtrl.dispose();
     super.dispose();
@@ -170,6 +206,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   }
 
   Future<void> _loadDashboard({bool force = false}) async {
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loading = true;
       _error = null;
@@ -183,7 +220,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       denTuan: st.denTuan,
       force: force,
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     if (res['ok'] != true) {
       setState(() {
         _loading = false;

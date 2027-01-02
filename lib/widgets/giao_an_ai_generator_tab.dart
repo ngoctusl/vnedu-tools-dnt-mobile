@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/app_shared_data_store.dart';
 import '../services/handwriting_doc_service.dart';
 import '../services/teacher_gradebook_service.dart';
+import '../utils/ppct_lookup_controller.dart';
 
 /// Trợ lý Soạn Giáo án AI chuẩn Công văn 5512 ngay trong Quản lý Giáo án
 /// Hỗ trợ 2 chế độ song song:
@@ -117,9 +118,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
   bool _showKeyText = false;
   bool _generating = false;
   bool _exporting = false;
-  bool _lookingUpPpct = false;
-  Timer? _ppctDebounce;
-  int _ppctSeq = 0;
+  final PpctLookupController _ppctCtrl = PpctLookupController();
   String? _statusMsg;
   String? _errorMsg;
   String? _lastDocxPath;
@@ -190,7 +189,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
 
   @override
   void dispose() {
-    _ppctDebounce?.cancel();
+    _ppctCtrl.dispose();
     _monCtrl.dispose();
     _khoiCtrl.dispose();
     _tietPpctCtrl.dispose();
@@ -202,33 +201,48 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
     super.dispose();
   }
 
-  void _schedulePpctLookup() {
-    _ppctDebounce?.cancel();
-    if (widget.onLookupPpct == null) return;
-    if (_tietPpctCtrl.text.trim().isEmpty || _monCtrl.text.trim().isEmpty) return;
-    _ppctDebounce = Timer(const Duration(milliseconds: 500), _runPpctLookup);
-  }
-
-  Future<void> _runPpctLookup() async {
-    if (widget.onLookupPpct == null) return;
+  Future<PpctLookupOutcome> _fetchAiPpct() async {
     final mon = _monCtrl.text.trim();
     final khoi = _khoiCtrl.text.trim();
     final tiet = _tietPpctCtrl.text.trim();
-    if (mon.isEmpty || tiet.isEmpty) return;
-    final seq = ++_ppctSeq;
-    if (mounted) setState(() => _lookingUpPpct = true);
-    try {
-      final tb = (await widget.onLookupPpct!(mon: mon, khoi: khoi, tiet: tiet)).trim();
-      if (!mounted || seq != _ppctSeq) return;
-      setState(() {
-        _lookingUpPpct = false;
-        if (tb.isNotEmpty) _tenBaiCtrl.text = tb;
-      });
-    } catch (_) {
-      if (mounted && seq == _ppctSeq) {
-        setState(() => _lookingUpPpct = false);
-      }
+    final tb = (await widget.onLookupPpct!(mon: mon, khoi: khoi, tiet: tiet)).trim();
+    return PpctLookupOutcome(
+      ok: true,
+      title: tb,
+      apiName: 'MOBILE_GADT_GET_PPCT',
+    );
+  }
+
+  void _schedulePpctLookup() {
+    if (widget.onLookupPpct == null) return;
+    if (_tietPpctCtrl.text.trim().isEmpty || _monCtrl.text.trim().isEmpty) {
+      _ppctCtrl.cancel();
+      if (mounted) setState(() {});
+      return;
     }
+    _ppctCtrl.schedule(
+      delay: const Duration(milliseconds: 500),
+      fetcher: _fetchAiPpct,
+      onApplyTitle: (tb) => _tenBaiCtrl.text = tb,
+      onStateChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
+  Future<void> _runPpctLookup({bool forceOverwrite = false}) async {
+    if (widget.onLookupPpct == null) return;
+    final mon = _monCtrl.text.trim();
+    final tiet = _tietPpctCtrl.text.trim();
+    if (mon.isEmpty || tiet.isEmpty) return;
+    await _ppctCtrl.runNow(
+      fetcher: _fetchAiPpct,
+      onApplyTitle: (tb) => _tenBaiCtrl.text = tb,
+      onStateChanged: () {
+        if (mounted) setState(() {});
+      },
+      forceOverwrite: forceOverwrite,
+    );
   }
 
   String _buildLessonPrompt({String extraInstruction = ''}) {
@@ -731,7 +745,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
                           isDense: true,
                           suffixIcon: widget.onLookupPpct == null
                               ? null
-                              : (_lookingUpPpct
+                              : (_ppctCtrl.isLoading
                                   ? const Padding(
                                       padding: EdgeInsets.all(10),
                                       child: SizedBox(
@@ -743,10 +757,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
                                   : IconButton(
                                       tooltip: 'Tra tên bài PPCT',
                                       icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
-                                      onPressed: () {
-                                        _ppctDebounce?.cancel();
-                                        _runPpctLookup();
-                                      },
+                                      onPressed: () => _runPpctLookup(forceOverwrite: true),
                                     )),
                         ),
                         onChanged: (_) => _schedulePpctLookup(),
@@ -787,10 +798,20 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
                 const SizedBox(height: 8),
                 TextField(
                   controller: _tenBaiCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tên bài dạy / Chủ đề *',
+                  onChanged: (v) => _ppctCtrl.markManualTitle(v),
+                  decoration: InputDecoration(
+                    labelText: _ppctCtrl.isLoading
+                        ? 'Tên bài dạy / Chủ đề * (Đang tra PPCT...)'
+                        : 'Tên bài dạy / Chủ đề *',
                     hintText: 'VD: Bài 8: Công cụ hỗ trợ tính toán',
-                    border: OutlineInputBorder(),
+                    helperText: _ppctCtrl.statusMessage.isNotEmpty
+                        ? _ppctCtrl.statusMessage
+                        : null,
+                    helperStyle: TextStyle(
+                      fontSize: 11.5,
+                      color: _ppctCtrl.isError ? Colors.redAccent : Colors.orange,
+                    ),
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),

@@ -74,10 +74,29 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   final List<Map<String, dynamic>> _signSessionLogs = [];
   final Set<String> _downloadingIds = <String>{};
 
+  static const int _kTabIndex = 27;
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _loadYearSnapshotAndRefresh();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(() {
@@ -92,7 +111,11 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   void didUpdateWidget(covariant HoSoGiaoDucScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger) {
-      if (_rootFolders.isEmpty && !_loadingTree) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+        _loadYearSnapshotAndRefresh();
+      } else if (_rootFolders.isEmpty && !_loadingTree) {
         _loadFolderTree(force: false);
       }
       _loadFavorites();
@@ -116,6 +139,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabController.dispose();
     _searchCtrl.dispose();
@@ -124,10 +148,13 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
-    final sharedYear = AppSharedDataStore.instance.appNamHocCode;
-    if (sharedYear.isNotEmpty && sharedYear != _namHoc) {
+    final st = AppSharedDataStore.instance;
+    final sharedYear = st.appNamHocCode;
+    final epochChanged = _lastStoreEpoch != st.sessionEpoch;
+    if (epochChanged || (sharedYear.isNotEmpty && sharedYear != _namHoc)) {
+      _lastStoreEpoch = st.sessionEpoch;
       setState(() {
-        _namHoc = sharedYear;
+        if (sharedYear.isNotEmpty) _namHoc = sharedYear;
         _breadcrumb = [];
         _activeFolderId = '';
         _activeFolderName = '';
@@ -135,6 +162,12 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
         _rootFolders = [];
         _trashFiles = [];
       });
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       _loadYearSnapshotAndRefresh();
     }
   }
@@ -213,6 +246,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
 
   Future<void> _loadFolderTree({bool force = false}) async {
     if (_loadingTree) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loadingTree = true;
       _treeError = null;
@@ -224,7 +258,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
       hopTaiLieu: _hopTaiLieuMode,
       namHocOverride: _namHoc,
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
 
     if (res['ok'] == true) {
       final folders = (res['folders'] as List<HoSoFolder>?) ?? [];

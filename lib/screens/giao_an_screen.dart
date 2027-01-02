@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../services/app_shared_data_store.dart';
+import '../utils/ppct_lookup_controller.dart';
 import '../widgets/giao_an_ai_generator_tab.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -507,9 +508,25 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   final TextEditingController _searchMineCtrl = TextEditingController();
   final TextEditingController _searchReviewCtrl = TextEditingController();
 
+  static const int _kTabIndex = 12;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
   int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      if (!_loadingInit && !_loadingList) _loadAll();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -527,6 +544,12 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         _errorMsg = null;
         _listErrorMsg = null;
       });
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       if (!_loadingInit && !_loadingList) _loadAll();
     }
   }
@@ -534,6 +557,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _applyOpenPreset(triggerSetState: false);
     _loadSettingsAndInit();
@@ -607,6 +631,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   void didUpdateWidget(covariant GiaoAnScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+      }
       _applyOpenPreset(triggerSetState: true);
       _loadAll(silent: _myItems.isNotEmpty);
     }
@@ -614,6 +642,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _searchMineCtrl.dispose();
     _searchReviewCtrl.dispose();
@@ -632,6 +661,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   }
 
   Future<void> _loadAll({bool silent = false}) async {
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     if (!silent && mounted) {
       setState(() {
         _loadingInit = true;
@@ -640,6 +670,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     }
     try {
       final initRes = await widget.onBridgeCall('MOBILE_GADT_INIT', {});
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
       if (initRes['ok'] != true) {
         if (mounted) {
           setState(() {
@@ -1485,9 +1516,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toSet();
-    bool fetchingPpct = false;
-    Timer? ppctDebounce;
-    int ppctSeq = 0;
+    final ppctHelper = PpctLookupController()
+      ..setManualTitle(lectureCtrl.text.trim().isNotEmpty);
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -1501,10 +1531,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
               return name.startsWith(selectedKhoi);
             }).toList();
 
-            Future<void> autoFetchPpct() async {
-              if (fromTimeCtrl.text.trim().isEmpty) return;
-              final seq = ++ppctSeq;
-              if (ctx.mounted) setModalState(() => fetchingPpct = true);
+            Future<PpctLookupOutcome> fetchGadtPpct() async {
               final res = await widget.onBridgeCall('MOBILE_GADT_GET_PPCT', {
                 'khoi_id': selectedKhoi,
                 'mon_hoc_id': selectedMon,
@@ -1516,20 +1543,39 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     ? fromTimeCtrl.text.trim()
                     : toTimeCtrl.text.trim(),
               });
-              if (!ctx.mounted || seq != ppctSeq) return;
-              setModalState(() {
-                fetchingPpct = false;
-                final txt = (res['lectureContent'] ?? '').toString().trim();
-                if (txt.isNotEmpty) {
-                  lectureCtrl.text = txt;
-                }
-              });
+              return PpctLookupOutcome.fromBridge(
+                res,
+                apiName: 'MOBILE_GADT_GET_PPCT',
+                titleKeys: const ['lectureContent', 'content', 'tenBai'],
+              );
+            }
+
+            Future<void> autoFetchPpct({bool forceOverwrite = false}) async {
+              if (fromTimeCtrl.text.trim().isEmpty) return;
+              await ppctHelper.runNow(
+                fetcher: fetchGadtPpct,
+                onApplyTitle: (txt) => lectureCtrl.text = txt,
+                onStateChanged: () {
+                  if (ctx.mounted) setModalState(() {});
+                },
+                forceOverwrite: forceOverwrite,
+              );
             }
 
             void scheduleAutoFetchPpct() {
-              ppctDebounce?.cancel();
-              if (fromTimeCtrl.text.trim().isEmpty) return;
-              ppctDebounce = Timer(const Duration(milliseconds: 450), autoFetchPpct);
+              if (fromTimeCtrl.text.trim().isEmpty) {
+                ppctHelper.cancel();
+                if (ctx.mounted) setModalState(() {});
+                return;
+              }
+              ppctHelper.schedule(
+                delay: const Duration(milliseconds: 450),
+                fetcher: fetchGadtPpct,
+                onApplyTitle: (txt) => lectureCtrl.text = txt,
+                onStateChanged: () {
+                  if (ctx.mounted) setModalState(() {});
+                },
+              );
             }
 
             return Padding(
@@ -1713,31 +1759,56 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lectureCtrl,
-                            maxLines: 2,
-                            decoration: const InputDecoration(
-                              labelText: 'Tên bài dạy (PPCT)',
-                              border: OutlineInputBorder(),
-                              isDense: true,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: lectureCtrl,
+                                maxLines: 2,
+                                onChanged: (v) => ppctHelper.markManualTitle(v),
+                                decoration: InputDecoration(
+                                  labelText: ppctHelper.isLoading
+                                      ? 'Tên bài dạy (Đang tra PPCT...)'
+                                      : 'Tên bài dạy (PPCT)',
+                                  border: const OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton.filledTonal(
+                              tooltip: 'Tự lấy tên bài từ PPCT',
+                              onPressed: ppctHelper.isLoading
+                                  ? null
+                                  : () => autoFetchPpct(forceOverwrite: true),
+                              icon: ppctHelper.isLoading
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.auto_fix_high_rounded),
+                            ),
+                          ],
+                        ),
+                        if (ppctHelper.statusMessage.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              ppctHelper.statusMessage,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: ppctHelper.isError
+                                    ? Colors.redAccent
+                                    : (ppctHelper.isLoading
+                                        ? Colors.blueAccent
+                                        : Colors.orange),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton.filledTonal(
-                          tooltip: 'Tự lấy tên bài từ PPCT',
-                          onPressed: fetchingPpct ? null : autoFetchPpct,
-                          icon: fetchingPpct
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.auto_fix_high_rounded),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -1779,7 +1850,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       },
     );
 
-    ppctDebounce?.cancel();
+    ppctHelper.dispose();
     if (saved != true) return;
     setState(() => _busyAction = true);
     try {
@@ -2535,9 +2606,11 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
               'to_time': matchedToTime.toString(),
             });
             if (ppctRes['ok'] == true) {
-              lectureContent = (ppctRes['content'] ?? '').toString().trim();
+              lectureContent = (ppctRes['content'] ?? ppctRes['lectureContent'] ?? '').toString().trim();
             }
-          } catch (_) {}
+          } catch (e) {
+            debugPrint('[MOBILE_GADT_GET_PPCT] Lỗi tra PPCT nền: $e');
+          }
         }
 
         final upRes = await widget.onBridgeCall('MOBILE_GADT_UPLOAD_FILE', {
@@ -2985,12 +3058,14 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                       'from_time': d.fromTime.toString(),
                       'to_time': d.toTime.toString(),
                     });
-                    if (res['ok'] == true &&
-                        (res['content'] ?? '').toString().trim().isNotEmpty) {
-                      d.lectureContent = res['content'].toString().trim();
+                    final txt = (res['content'] ?? res['lectureContent'] ?? '').toString().trim();
+                    if (res['ok'] == true && txt.isNotEmpty && d.lectureContent.trim().isEmpty) {
+                      d.lectureContent = txt;
                       if (ctx.mounted) setModalState(() {});
                     }
-                  } catch (_) {}
+                  } catch (e) {
+                    debugPrint('[MOBILE_GADT_GET_PPCT] Lỗi tra PPCT hàng loạt: $e');
+                  }
                 }
               });
             }

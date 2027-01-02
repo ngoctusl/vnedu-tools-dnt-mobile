@@ -59,6 +59,23 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   final Map<String, Map<String, dynamic>> _monPhuCache = {};
   final Set<String> _monPhuLoadingIds = {};
 
+  static const int _kTabIndex = 8;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      if (!_signing) _loadList();
+    }
+  }
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
@@ -75,6 +92,12 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         _error = null;
         _partialError = null;
       });
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       if (!_signing) _loadList();
     }
   }
@@ -83,6 +106,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _initAndLoad();
   }
@@ -91,6 +115,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   void didUpdateWidget(covariant KySoSoDiemScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && !_signing) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+      }
       _loadList();
     }
   }
@@ -128,6 +156,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     _accountCtrl.dispose();
@@ -264,9 +293,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
   Future<void> _loadList() async {
     if (_loading) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     if (_accountCtrl.text.trim().isEmpty || _seriCtrl.text.trim().isEmpty) {
       await _fetchSmartCaInfo();
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
     }
     setState(() {
       _loading = true;
@@ -291,7 +321,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         }),
       ),
     );
-    if (!mounted) return;
+    if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
 
     final combined = <Map<String, dynamic>>[];
     bool anyOk = false;

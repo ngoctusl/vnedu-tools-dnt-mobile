@@ -153,9 +153,26 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
   int _lastHandledFaceSyncTrigger = 0;
   Map<String, dynamic>? _queuedFaceSync;
 
+  static const int _kTabIndex = 13;
   int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   String _lastStoreNamHoc = AppSharedDataStore.instance.namHoc;
   int _lastStoreHocKy = AppSharedDataStore.instance.hocKy;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    if (_dayScrollController.hasClients) _dayScrollController.jumpTo(0);
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _initData();
+    }
+  }
 
   void _onSharedStoreChanged() {
     if (!mounted) return;
@@ -170,6 +187,12 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
         _lops = [];
         _students = [];
       });
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+        return;
+      }
+      _needsReload = false;
+      _resetScrollToTop();
       if (widget.openTrigger > 0) _initData();
     }
   }
@@ -177,6 +200,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     StudentAvatarCache.instance.ensureLoaded();
     _loadScheduleState();
@@ -196,6 +220,10 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
       _queuedFaceSync = Map<String, dynamic>.from(widget.pendingFaceSync!);
     }
     if (widget.openTrigger != oldWidget.openTrigger || hasNewFaceSync) {
+      if (_needsReload) {
+        _needsReload = false;
+        _resetScrollToTop();
+      }
       _loadScheduleState();
       if (!_hasInitialized || _students.isEmpty) {
         _initData();
@@ -311,6 +339,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _dayScrollController.dispose();
     _searchController.dispose();
@@ -420,6 +449,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
 
   Future<void> _initData({bool forceRefresh = false}) async {
     if (_loadingInit) return;
+    final int reqEpoch = AppSharedDataStore.instance.sessionEpoch;
     setState(() {
       _loadingInit = true;
       _error = '';
@@ -430,7 +460,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
         'MOBILE_DIEM_DANH_INIT',
         forceRefresh ? {'forceRefresh': true} : {},
       );
-      if (!mounted) return;
+      if (!mounted || AppSharedDataStore.instance.sessionEpoch != reqEpoch) return;
       if (res['ok'] != true) {
         setState(() {
           _loadingInit = false;

@@ -9,7 +9,9 @@ import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
+import '../services/app_shared_data_store.dart';
 import '../services/student_avatar_cache.dart';
+import '../utils/input_sanitizer.dart';
 
 class StudentsSearchScreen extends StatefulWidget {
   final OfflineDashboardData data;
@@ -271,6 +273,8 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   String _searchScope = 'all';
   String _query = '';
   bool _searchingOnline = false;
+  int _onlineSearchSeq = 0;
+  int _lastStoreEpoch = AppSharedDataStore.instance.sessionEpoch;
   List<Map<String, dynamic>> _onlineResults = [];
   bool _showingOnline = false;
   int _indexedFaceCount = 0;
@@ -280,9 +284,51 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   List<String> _cachedClasses = const [];
   bool _hasExtendedProfileCache = false;
 
+  static const int _kTabIndex = 3;
+  bool _needsReload = false;
+
+  void _resetScrollToTop() {
+    final ctrl = PrimaryScrollController.maybeOf(context);
+    if (ctrl != null && ctrl.hasClients) ctrl.jumpTo(0);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    if (AppSharedDataStore.instance.activeTabIndex == _kTabIndex && _needsReload) {
+      _needsReload = false;
+      _resetScrollToTop();
+      _rebuildStudentIndex();
+      setState(() {});
+    }
+  }
+
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    final ep = st.sessionEpoch;
+    if (ep != _lastStoreEpoch) {
+      _lastStoreEpoch = ep;
+      _onlineSearchSeq++;
+      setState(() {
+        _searchingOnline = false;
+        _showingOnline = false;
+        _onlineResults = [];
+        _selectedClass = 'ALL';
+      });
+      if (st.activeTabIndex != _kTabIndex) {
+        _needsReload = true;
+      } else {
+        _needsReload = false;
+        _resetScrollToTop();
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    AppSharedDataStore.instance.addTabListener(_onActiveTabChanged);
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _rebuildStudentIndex();
     _refreshFaceCount();
   }
@@ -675,18 +721,21 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeTabListener(_onActiveTabChanged);
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _runOnlineSearch() async {
-    final q = _searchCtrl.text.trim();
+    final q = InputSanitizer.sanitizeText(_searchCtrl.text, maxLength: 120);
     if (q.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Nhập ít nhất 2 ký tự để tìm trên vnEdu')),
       );
       return;
     }
+    final seq = ++_onlineSearchSeq;
     setState(() {
       _searchingOnline = true;
       _showingOnline = true;
@@ -701,7 +750,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
             q,
             lop: _selectedClass != 'ALL' ? _selectedClass : null,
           );
-    if (!mounted) return;
+    if (!mounted || seq != _onlineSearchSeq) return;
     setState(() {
       _searchingOnline = false;
       final items = res['items'];

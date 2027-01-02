@@ -6724,6 +6724,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) {
+    AppSharedDataStore.instance.setActiveTabIndex(_currentTab);
     if (!_initialized) {
       return const Scaffold(
         body: Center(
